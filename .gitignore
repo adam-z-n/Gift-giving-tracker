@@ -1,0 +1,11 @@
+# clasp: your project link and your login credentials stay on your computer
+.clasp.json
+.clasprc.json
+
+# local environment and secrets
+.env
+.env.*
+
+# OS and editor clutter
+.DS_Store
+node_modules/
