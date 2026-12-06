@@ -1,0 +1,111 @@
+# Gift Giving Tracker
+
+A small, private web app for two people (Adam and his wife) to keep gift lists, watch prices across stores, plan near-term shopping, and get gift ideas on request. Used mainly on iPhones, added to the home screen.
+
+This file is the project brief. Read it fully before planning or writing code. When a decision here is marked **Open**, ask before building that part.
+
+---
+
+## 1. Architecture
+
+| Piece | Choice | Notes |
+|---|---|---|
+| Front end | Static site on **GitHub Pages** | Plain HTML/CSS/JS (or a light build step if clearly worth it). Installable as a PWA (manifest + icons) so it can be added to the iPhone home screen. Mobile-first, ~390px wide. |
+| Back end | **Google Apps Script** web app | One script project, bound to or opening the data spreadsheet. Exposes a small JSON API (`doGet` / `doPost`). Also runs timed jobs and sends email. |
+| Data | **Google Sheet** | One spreadsheet, one tab per table (see §3). |
+| Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never fetch or scrape retailer pages directly. |
+| Gift ideas | An LLM API called from Apps Script | **Open:** which provider. Default assumption: Anthropic Claude API. |
+| Alerts | Email via Apps Script `MailApp` | No push notifications. |
+| Apps Script deploys | **clasp**, from this repo | Script source lives in the repo, not only in the online editor. |
+
+### Secrets
+- The SerpApi key and the LLM API key live in **Apps Script Script Properties** only. Never in the repo, never in front-end code.
+- The front end holds only public values: the Apps Script web app URL and the Google OAuth client ID.
+
+### Sign-in and access (the part most likely to bite)
+- Only two Google accounts may use the app. Keep an allowlist of emails in Script Properties or a `Settings` tab.
+- Recommended approach: the front end signs the user in with **Google Identity Services** and sends the ID token with every API call. The Apps Script web app is deployed "Execute as: me" and verifies the token (audience = our client ID, email in the allowlist) on every request. It rejects everything else.
+- Avoid CORS preflights: send POST bodies as `Content-Type: text/plain` containing JSON, and handle Apps Script's redirect on responses.
+- **Open:** confirm this approach in planning. A fallback is serving the front end from Apps Script `HtmlService`, which makes sign-in simpler but makes the PWA/home-screen experience worse on iOS.
+
+### Repo layout (proposed)
+```
+/web            static front end (GitHub Pages)
+/apps-script    Apps Script source (clasp project)
+/docs           notes, the sheet schema, setup steps
+CLAUDE.md
+README.md       setup: create the sheet, Script Properties, OAuth client, deploy
+```
+
+---
+
+## 2. Product decisions already made
+
+- **Users:** two people. Each person and each list is either **Shared** (both can see and edit it) or **Only me** (the creator only).
+- **People (profiles):** a name, any number of **dates** (each yearly, like a birthday, or one-time, like a graduation), likes, sizes, things they already have, and things to avoid. A profile can be shared or not.
+- **Lists:** a list is either **for a person** or **not tied to anyone** (ad hoc, like "Teacher gifts"). A list can have one date, or none. When you create a list for a person, the app offers that person's dates. Picking "a different date" also saves it to their profile.
+- **Items:** a name, a description, a link, an optional target price, who added it, and the stores being watched. **No product photos for now.**
+  - **Link only, not watched** is allowed: a saved link with no price tracking.
+- **Adding items:** type a name or paste a link. There's a **Paste link** button. No iOS share-sheet integration: iOS doesn't let web apps receive shares. Copy and paste only for now.
+- **Store search on add:** one SerpApi Google Shopping search. Show the offers (store, price, short note). The user ticks the stores to watch and sets an optional target price.
+- **Price checks:** a weekly timed job reruns the search for each watched item, records the prices, and updates the current best price and the lowest price seen.
+- **Alerts:** when a watched price drops below the target, email **everyone who can view that list**. For a shared list that's both people; for an "Only me" list, just the owner.
+- **Buy now:** each item has an **On Buy now** toggle. The Buy now tab shows those items from every list, grouped by occasion. At the top it shows the next upcoming dates (list dates and profile dates) with countdowns.
+- **Marking bought:** record **who paid** (you, partner, someone else), price paid, store, **going to** (default: the list's person) and **gift from** (default: both of you; editable, for example when you buy something for Grandma to give). Marking an item bought stops its price checks.
+- **Ideas:** only when the user asks. The user picks **a person**, **a list**, or **just brainstorming** (no person or list), types what they're shopping for, and gets a few suggestions, each with a short reason and a rough price. Any idea can be saved to a list.
+- **Style:** warm and plain. Cream background, dark ink text, a clay accent, Nunito headings, Nunito Sans body text. Large touch targets (at least 44px). It may be restyled later.
+
+## 3. Data model (Sheet tabs)
+
+Every row has an `id` (a UUID), `created_at`, `updated_at`, and `created_by` (an email). Suggested columns:
+
+- **People:** id, name, likes, sizes, has, avoid, visibility (`shared` | `private`), owner_email
+- **Dates:** id, person_id, label, date, repeats (`yearly` | `once`)
+- **Lists:** id, name, person_id (blank = ad hoc), date, date_label, visibility, owner_email, archived
+- **Items:** id, list_id, name, description, url, target_price, watch (`true` | `false`), on_buy_now, status (`open` | `bought`), added_by
+- **Sources:** id, item_id, store, url, product_id (the SerpApi id, so re-checks hit the same product), current_price, lowest_price, last_checked
+- **PriceHistory:** id, source_id, price, checked_at
+- **Purchases:** id, item_id, paid_by, price_paid, store, going_to, gift_from, purchased_at
+- **Settings:** key, value (for example allowed_emails, serpapi_calls_this_month, alert_log)
+
+Visibility rule, enforced on the server: a row is readable and editable only by its owner, unless the row is `shared` or belongs to a shared list or person.
+
+## 4. Screens
+
+These come from the approved design mockups. Bottom tabs, in this order: **Buy now**, **Lists**, **Ideas**.
+
+1. **Buy now:** countdown cards for the next two occasions, then the shortlisted items grouped by occasion. Each shows its best price and store, and a "down $X" note if the price dropped. Each has a "Bought" button. Items already bought appear crossed out.
+2. **Lists:** a **People** section (each person with their next date and a Shared or Only me label, plus "+ Add person") and an **All lists** section (each list with its person or "No person", date, idea count and sharing label, plus "+ New list"). A "+ Add item" button sits in the header.
+3. **A list:** a back link, the title, "For [person] · Shared · N ideas", a date button ("Jan 18 · in 43 days · Edit date"), and filters (All, On Buy now, Bought). Each item shows its best price and store, its price change or "link only", and who added it. Bought items are crossed out with "paid by" shown. A "+ Add to [list]" button sits at the bottom.
+4. **Add an item:** a "Name or link" field with a **Paste link** button, the store offers with checkboxes and a "Search again" link, a "Save the link only, don't watch prices" link, a description field, an optional target price, and "Save and watch N stores".
+5. **Item and prices:** the name, who added it and when, the description, the best price now with its change against the target, an 8-week price sparkline with a target line, the watched stores (price and an "Open" link for each), and the last check date. At the bottom: an **On Buy now** toggle and **Mark bought**.
+6. **Mark as bought:** who paid (a 3-way toggle), price paid, store, "going to", "gift from", and "Save · stop watching price".
+7. **Person profile:** the name, a sharing switch, **Dates** (with yearly or one-time, and "+ Add date"), "About them" (likes, sizes, has, avoid), their lists ("+ New list"), and "Get ideas for [name]".
+8. **New list:** a name, **For** (person chips, "No person", "+ New person"), a **Date** choice (the person's dates, "A different date" or "No date"), a sharing switch that starts the same as the person's setting, and "Create list".
+9. **Ideas:** "Ideas for" chips (A person, A list, Just brainstorming), a "What are you shopping for?" text box, "Get ideas", and the results, each with a short reason, a rough price and a + button that saves it to a list.
+
+## 5. Constraints and budgets
+
+- **SerpApi:** stay within 250 searches/month. That's 1 search when adding an item, plus 1 per watched item per week, which allows about 40–50 watched items. Count calls in `Settings`. Skip or warn when close to the limit rather than failing silently. Don't run price checks on bought or link-only items.
+- **Apps Script:** keep the weekly job inside the 6-minute execution limit. Process items in batches and save progress so it can resume.
+- **Speed:** Apps Script calls take about 1–3 seconds. Update the screen right away (an optimistic update) and save in the background. Load each screen's data in one call where possible.
+- **Sync:** no real-time updates. Refresh when the app opens and on pull-to-refresh.
+- **Accessibility:** use real buttons, links and labels. Text must meet 4.5:1 contrast. Never show a status by color alone; also put it in words, like "down $8".
+
+## 6. Build phases
+
+Build and demo one phase at a time. Each phase should be usable on its own.
+
+1. **Foundation:** repo layout; the sheet and its tabs; the Apps Script API with sign-in and the allowlist; the front-end shell with the three tabs; the PWA manifest; deploy steps in the README.
+2. **People, lists, items:** create and edit people (with dates), lists (with dates and sharing) and items (link only for now); the visibility rules; the list and profile screens.
+3. **Buy now and bought:** the On Buy now toggle, the Buy now tab with countdowns, Mark as bought, and purchases.
+4. **Store search:** SerpApi search when adding an item, choosing stores to watch, the target price, and the item detail screen.
+5. **Price checks and alerts:** the weekly timed job, price history, the sparkline, and emails to everyone who can view the list.
+6. **Ideas:** the LLM call with person, list or brainstorm context, and saving ideas to a list.
+
+## 7. Working agreements
+
+- Plan before coding each phase. Then build in small commits with clear messages.
+- Never commit secrets. Add a `.gitignore` for `.clasp.json` credentials and local env files.
+- Ask before adding a framework, a paid service, or anything that needs a credit card.
+- Keep setup steps in the README current, written so a non-developer could follow them.
