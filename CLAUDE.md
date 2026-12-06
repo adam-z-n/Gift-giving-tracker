@@ -14,7 +14,7 @@ This file is the project brief. Read it fully before planning or writing code. W
 | Back end | **Google Apps Script** web app | One script project, bound to or opening the data spreadsheet. Exposes a small JSON API (`doGet` / `doPost`). Also runs timed jobs and sends email. |
 | Data | **Google Sheet** | One spreadsheet, one tab per table (see §3). |
 | Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never fetch or scrape retailer pages directly. |
-| Gift ideas | An LLM API called from Apps Script | **Open:** which provider. Default assumption: Anthropic Claude API. |
+| Gift ideas | An LLM API called from Apps Script | **Decided:** Anthropic Claude API, key in Script Properties. |
 | Alerts | Email via Apps Script `MailApp` | No push notifications. |
 | Apps Script deploys | **clasp**, from this repo | Script source lives in the repo, not only in the online editor. |
 
@@ -26,7 +26,8 @@ This file is the project brief. Read it fully before planning or writing code. W
 - Only two Google accounts may use the app. Keep an allowlist of emails in Script Properties or a `Settings` tab.
 - Recommended approach: the front end signs the user in with **Google Identity Services** and sends the ID token with every API call. The Apps Script web app is deployed "Execute as: me" and verifies the token (audience = our client ID, email in the allowlist) on every request. It rejects everything else.
 - Avoid CORS preflights: send POST bodies as `Content-Type: text/plain` containing JSON, and handle Apps Script's redirect on responses.
-- **Open:** confirm this approach in planning. A fallback is serving the front end from Apps Script `HtmlService`, which makes sign-in simpler but makes the PWA/home-screen experience worse on iOS.
+- **Decided:** this approach (confirmed before Phase 1). The fallback, if Google sign-in won't work inside the iPhone home-screen app, is serving the front end from Apps Script `HtmlService`.
+- As built in Phase 1: the token is checked against Google's `tokeninfo` endpoint, and a passing check is cached for up to 5 minutes (`apps-script/Auth.js`). The front end keeps the ID token in `localStorage` and asks Google for a fresh one silently when it expires (`web/auth.js`).
 
 ### Repo layout (proposed)
 ```
