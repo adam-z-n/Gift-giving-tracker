@@ -1,0 +1,50 @@
+/**
+ * The web app's entry points.
+ *
+ * Requests are POSTs with a text/plain body holding JSON:
+ *   { "token": "<Google ID token>", "action": "ping", "payload": { ... } }
+ * Responses are always JSON with HTTP 200 (Apps Script can't set status codes):
+ *   { "ok": true, "data": ... }   or   { "ok": false, "error": { "code": "...", "message": "..." } }
+ */
+
+/** Actions the front end can call. Each gets (payload, email) and returns data. */
+var ACTIONS = {
+  ping: function (payload, email) {
+    var ss = getSpreadsheet_(false);
+    return {
+      email: email,
+      spreadsheet: ss.getName(),
+      tabs: ss.getSheets().map(function (s) { return s.getName(); }),
+      serverTime: new Date().toISOString()
+    };
+  }
+};
+
+function doGet() {
+  // A health check with no data in it, handy for testing the deployment URL in a browser.
+  return json_({ ok: true, data: { service: 'gift-list', signInRequired: true } });
+}
+
+function doPost(e) {
+  try {
+    var body;
+    try {
+      body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    } catch (err) {
+      return json_({ ok: false, error: { code: 'bad_request', message: 'The request was not valid JSON.' } });
+    }
+    var handler = Object.prototype.hasOwnProperty.call(ACTIONS, body.action) ? ACTIONS[body.action] : null;
+    if (!handler) return json_({ ok: false, error: { code: 'unknown_action', message: 'Unknown action.' } });
+
+    var email = requireUser_(body.token);
+    return json_({ ok: true, data: handler(body.payload || {}, email) });
+  } catch (err) {
+    if (err instanceof AuthError) return json_({ ok: false, error: { code: err.code, message: err.message } });
+    console.error(err && err.stack ? err.stack : err);
+    return json_({ ok: false, error: { code: 'server_error', message: 'Something went wrong on the server.' } });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
