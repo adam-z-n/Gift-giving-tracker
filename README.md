@@ -41,7 +41,7 @@ You'll copy a few values between Google and GitHub. Keep a note open for them:
 1. Go to [script.google.com](https://script.google.com) → **New project**. Rename it "Gift List backend".
 2. Click the gear (**Project Settings**) and tick **Show "appsscript.json" manifest file in editor**.
 3. Back in the editor (**< >**), open `appsscript.json` and replace its contents with [`apps-script/appsscript.json`](apps-script/appsscript.json).
-4. For each `.js` file in [`apps-script/`](apps-script) (`Api`, `Auth`, `Db`, `Schema`, `Setup`), click **+ → Script**, name it the same (without `.js`), and paste the file's contents. Delete the starter `Code.gs`.
+4. Open `Code.gs` and replace everything in it with [`deploy/Code.gs`](deploy/Code.gs). That one file is the whole backend. Save (⌘S / Ctrl+S).
 
 **Option B: clasp (if you're comfortable with a terminal)**
 ```bash
@@ -96,8 +96,19 @@ These two values are public by design. The secret keys for later phases (SerpApi
 | Sign-in works in Safari but not from the home-screen icon | Tell Claude. This is the known risk with Google sign-in in iPhone home-screen apps, and there's a fallback. |
 
 ## Updating the backend later
-After changing anything in `apps-script/`, paste the changed files in (or run `clasp push`). Then go to **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. Editing the existing deployment keeps the same web app URL, so `config.js` doesn't change.
+Each update that changes the backend says so in its pull request. To install it:
+1. On GitHub, open [`deploy/Code.gs`](deploy/Code.gs) and copy it (the copy icon at the top right of the file).
+2. In the Apps Script editor, open `Code.gs`, select everything, paste, and save.
+   (Older setups had five files: `Api`, `Auth`, `Db`, `Schema`, `Setup`. Delete those first, using ⋮ → Delete next to each, and create a `Code` file if you don't have one. Two copies of the same code can't live side by side.)
+3. If [`apps-script/appsscript.json`](apps-script/appsscript.json) changed, paste it into `appsscript.json` too.
+4. **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy.** Editing the existing deployment keeps the same web app URL, so `config.js` doesn't change.
+
+New tabs and columns are added to the sheet automatically. You don't need to run `setup` again.
+
+After a front-end update is merged, phones pick up the new version the next time the app is opened or brought back to the foreground.
 
 ## Developing
-- Tests for the sign-in checks: `node --test tests/*.test.js`. These need Node 18 or newer and nothing to install.
-- To try the front end on a computer, serve `web/` with any static server (for example `python3 -m http.server -d web 8080`). Google sign-in only works from an origin you've authorized, so add `http://localhost:8080` to the OAuth client's JavaScript origins if you want to sign in locally.
+- **Tests:** `node --test tests/*.test.js` (Node 18 or newer; nothing to install). They cover the sign-in checks, the sharing rules, input checks, date math, and every backend action. The actions run against an in-memory copy of the sheet (`tests/fake-gas.js`).
+- **Try the whole app locally, with no Google setup:** `node tools/dev-server.js`, then open http://localhost:8080. It runs the real backend code against an in-memory sheet. Sign-in is faked, so use it with a browser automation tool or a stubbed Google script.
+- **After changing anything in `apps-script/`**, run `node tools/bundle.js` to rebuild `deploy/Code.gs`. A test fails if you forget.
+- **Deploys** stamp the commit id into `web/index.html` and `web/version.json` (see `.github/workflows/pages.yml`). The app compares the two and reloads itself when a newer version is live.
