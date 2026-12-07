@@ -45,6 +45,11 @@ function checkClaims_(claims, clientId, allowed, nowSeconds) {
 
 /** Verifies an ID token and returns the signed-in email, or throws AuthError. */
 function requireUser_(idToken) {
+  return requireUserInfo_(idToken).email;
+}
+
+/** Verifies an ID token and returns { email, name } (name = Google first name), or throws AuthError. */
+function requireUserInfo_(idToken) {
   if (!idToken || typeof idToken !== 'string') throw new AuthError('signed_out', 'Please sign in.');
 
   var cacheKey = 'auth:' + Utilities.base64EncodeWebSafe(
@@ -53,7 +58,7 @@ function requireUser_(idToken) {
   var hit = cache.get(cacheKey);
   if (hit) {
     var cached = JSON.parse(hit);
-    if (cached.exp > Date.now() / 1000) return cached.email;
+    if (cached.exp > Date.now() / 1000) return { email: cached.email, name: cached.name || '' };
   }
 
   var res = UrlFetchApp.fetch(TOKENINFO_URL + encodeURIComponent(idToken), { muteHttpExceptions: true });
@@ -63,7 +68,8 @@ function requireUser_(idToken) {
   var props = PropertiesService.getScriptProperties();
   var email = checkClaims_(claims, props.getProperty('OAUTH_CLIENT_ID'), allowedEmails_(), Date.now() / 1000);
 
+  var name = String(claims.given_name || claims.name || email.split('@')[0]).slice(0, 40);
   var ttl = Math.max(1, Math.min(AUTH_CACHE_SECONDS, Math.floor(Number(claims.exp) - Date.now() / 1000)));
-  cache.put(cacheKey, JSON.stringify({ email: email, exp: Number(claims.exp) }), ttl);
-  return email;
+  cache.put(cacheKey, JSON.stringify({ email: email, name: name, exp: Number(claims.exp) }), ttl);
+  return { email: email, name: name };
 }
