@@ -80,7 +80,11 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com']) {
       // Fake tokeninfo: the token is "email" or "email|Name".
       fetch(url) {
         const token = decodeURIComponent(url.split('id_token=')[1]);
-        const [email, name] = token.split('|');
+        let [email, name] = token.split('|');
+        if (token.split('.').length === 3) { // a fake JWT from the browser tests
+          const c = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+          email = c.email; name = c.given_name;
+        }
         const claims = { aud: 'test-client', iss: 'accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 3600),
           email, email_verified: 'true', given_name: name || email.split('@')[0] };
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify(claims) };
