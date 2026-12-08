@@ -15,6 +15,9 @@ var SCHEMA = {
   PriceHistory: ['source_id', 'price', 'checked_at'],
   Purchases: ['item_id', 'paid_by', 'price_paid', 'store', 'going_to', 'gift_from', 'purchased_at'],
   Users: ['email', 'name'],
+  // Phone setup links (see DeviceAuth.js). Only hashes are stored, never the codes or keys themselves.
+  Invites: ['code_hash', 'email', 'name', 'expires_at', 'used_at'],
+  Devices: ['key_hash', 'email', 'name', 'label', 'last_used', 'revoked'],
   Settings: ['key', 'value']
 };
 

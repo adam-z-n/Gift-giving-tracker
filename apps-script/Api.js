@@ -38,11 +38,14 @@ function doPost(e) {
     } catch (err) {
       return json_({ ok: false, error: { code: 'bad_request', message: 'The request was not valid JSON.' } });
     }
+    // Setting up a phone happens before it can sign in, so it's the one action without a token.
+    if (body.action === 'redeemInvite') return json_({ ok: true, data: redeemInvite_(body.payload || {}) });
+
     var actions = actions_();
     var handler = Object.prototype.hasOwnProperty.call(actions, body.action) ? actions[body.action] : null;
     if (!handler) return json_({ ok: false, error: { code: 'unknown_action', message: 'Unknown action.' } });
 
-    var user = requireUserInfo_(body.token);
+    var user = requireAnyUser_(body.token);
     return json_({ ok: true, data: handler(body.payload || {}, user) });
   } catch (err) {
     if (err instanceof AuthError || err instanceof AppError) {
