@@ -204,6 +204,9 @@
     return row;
   }
 
+  /** Reads a link's product name on the server (no searches used). Returns { title, finalUrl }. */
+  function lookupLink(url) { return Api.call('lookupLink', { url }); }
+
   /** Runs a store search. Not optimistic: waits for the server. */
   async function searchPrices(query) {
     const d = await Api.call('searchPrices', { query });
@@ -260,7 +263,7 @@
     state, subscribe, load, uuid,
     isSaving: () => pending > 0,
     person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
-    purchaseFor, otherUsers, sourcesFor, bestSource, searchPrices,
+    purchaseFor, otherUsers, sourcesFor, bestSource, searchPrices, lookupLink,
     savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem,
     setBuyNow, markBought, unmarkBought
   };

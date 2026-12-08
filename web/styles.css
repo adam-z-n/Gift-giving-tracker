@@ -232,3 +232,5 @@ fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: c
 .was { font-size: 12px; font-weight: 600; color: var(--muted); text-decoration: line-through; }
 .link-button.wide { width: 100%; }
 .button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; margin-left: 6px; flex: none; }
+.badge { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: #DCE8F0; color: #2F5F80; font-size: 12px; font-weight: 800; vertical-align: 1px; }
+.paste[disabled] { opacity: 0.6; }
