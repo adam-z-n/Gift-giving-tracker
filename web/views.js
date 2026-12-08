@@ -55,7 +55,7 @@
       return ka - kb || a.name.localeCompare(b.name);
     });
     const html = `
-      <div class="view-header"><h1>Lists</h1><a class="button small" href="#item/new">+ Add item</a></div>
+      <div class="view-header"><h1>Lists</h1></div>
       <div class="section-head"><h2 class="section-label">People</h2><a href="#person/new">+ Add person</a></div>
       ${people.length ? `<div class="stack">${people.map((p) => `
         <a class="row-card" href="#person/${esc(p.id)}">
