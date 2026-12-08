@@ -4,7 +4,7 @@
 const crypto = require('node:crypto');
 const { loadScripts } = require('./helpers');
 
-const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'PriceSearch.js', 'Auth.js', 'DeviceAuth.js', 'Api.js'];
+const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'PriceSearch.js', 'LinkLookup.js', 'Auth.js', 'DeviceAuth.js', 'Api.js'];
 
 class FakeRange {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr, nc }); }
@@ -84,6 +84,7 @@ function makeFakeSerp() {
 function createBackend(allowed = ['adam@example.com', 'partner@example.com'], extraProps = {}) {
   const ss = new FakeSpreadsheet();
   const fakeSerp = makeFakeSerp();
+  const fakePages = {}; // url -> { status, headers, body } for link lookups
   const props = Object.assign({ OAUTH_CLIENT_ID: 'test-client', ALLOWED_EMAILS: allowed.join(',') }, extraProps);
   const cache = new Map();
   const sandbox = {
@@ -103,7 +104,13 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com'], ex
     UrlFetchApp: {
       calls: [],
       // Fake tokeninfo: the token is "email" or "email|Name". SerpApi calls go to fakeSerp.
-      fetch(url) {
+      fetch(url, opts) {
+        if (!url.startsWith('https://oauth2.googleapis.com/') && !url.startsWith('https://serpapi.com/')) {
+          this.calls.push(url);
+          const page = fakePages[url] || { status: 404, body: '<title>Page not found</title>' };
+          if (page.throws) throw new Error(page.throws);
+          return { getResponseCode: () => page.status || 200, getHeaders: () => page.headers || {}, getContentText: () => page.body || '' };
+        }
         if (url.startsWith('https://serpapi.com/')) {
           this.calls.push(url);
           const q = decodeURIComponent(new URL(url).searchParams.get('q'));
@@ -134,7 +141,7 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com'], ex
     const res = ctx.doPost({ postData: { contents: JSON.stringify({ token, action, payload }) } });
     return JSON.parse(res.text);
   }
-  return { call, ss, ctx, props, cache, fakeSerp, fetches: sandbox.UrlFetchApp.calls };
+  return { call, ss, ctx, props, cache, fakeSerp, fakePages, fetches: sandbox.UrlFetchApp.calls };
 }
 
 module.exports = { createBackend, BACKEND_FILES };

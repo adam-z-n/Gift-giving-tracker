@@ -255,6 +255,11 @@ var DATA_ACTIONS = {
     return { item: clean_(saved), sources: sources };
   },
 
+  /** Reads a pasted link's product name (once; cached). Payload: { url }. Returns { title, finalUrl }. */
+  lookupLink: function (p) {
+    return lookupLink_(p.url);
+  },
+
   /** Store search for an item. Payload: { query }. */
   searchPrices: function (p) {
     return searchPrices_(p.query);

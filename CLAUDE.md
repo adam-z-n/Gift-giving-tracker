@@ -13,7 +13,7 @@ This file is the project brief. Read it fully before planning or writing code. W
 | Front end | Static site on **GitHub Pages** | Plain HTML/CSS/JS (or a light build step if clearly worth it). Installable as a PWA (manifest + icons) so it can be added to the iPhone home screen. Mobile-first, ~390px wide. |
 | Back end | **Google Apps Script** web app | One script project, bound to or opening the data spreadsheet. Exposes a small JSON API (`doGet` / `doPost`). Also runs timed jobs and sends email. |
 | Data | **Google Sheet** | One spreadsheet, one tab per table (see §3). |
-| Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never fetch or scrape retailer pages directly. |
+| Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never scrape retailer pages for prices. The one exception, agreed with Adam: `lookupLink` reads a pasted link's page **title** once (cached 24h) to get the exact product name. |
 | Gift ideas | An LLM API called from Apps Script | **Decided:** Anthropic Claude API, key in Script Properties. |
 | Alerts | Email via Apps Script `MailApp` | No push notifications. |
 | Apps Script deploys | **clasp**, from this repo | Script source lives in the repo, not only in the online editor. |
@@ -64,6 +64,10 @@ README.md       setup and update steps, written for a non-developer
   - SerpApi's `shopping_results` link to Google's product page (`product_link`), not the store. Getting store links needs a second (immersive product) search, which we skipped to save budget.
   - Each watched store is a Sources row with `first_price` (so "down $X" can be shown), `current_price` and `lowest_price`. The first price is also written to PriceHistory.
   - `saveItem` with `sources` replaces the watched set, keeping rows (and history) for stores still chosen. Items keep their `search_query` for re-checks.
+  - **Search from a link (added after Phase 4):**
+    - When a link is pasted, the app fills the name and the **Search for** box from the words in the link (`web/links.js`, which knows Amazon, Target, Walmart, Best Buy, Etsy, eBay, Costco and others).
+    - It then asks the backend to read the page title (`apps-script/LinkLookup.js`): it follows short links, prefers JSON-LD Product name, then og:title, then `<title>`, strips store names, and treats block pages as no title.
+    - Offers are ranked by `rankOffers`: the link's own store first (badged "Your link" and ticked), then close matches cheapest first. Loose matches (under half the words) sit behind "Show looser matches".
 - **Price checks:** a weekly timed job reruns the search for each watched item, records the prices, and updates the current best price and the lowest price seen.
 - **Alerts:** when a watched price drops below the target, email **everyone who can view that list**. For a shared list that's both people; for an "Only me" list, just the owner.
 - **Buy now:** each item has an **On Buy now** toggle. The Buy now tab shows those items from every list, grouped by occasion. At the top it shows the next upcoming dates (list dates and profile dates) with countdowns.
