@@ -9,8 +9,43 @@ function loadAll_() {
     Dates: readAll_('Dates'),
     Lists: readAll_('Lists'),
     Items: readAll_('Items'),
-    Purchases: readAll_('Purchases')
+    Purchases: readAll_('Purchases'),
+    Sources: readAll_('Sources'),
+    PriceHistory: readAll_('PriceHistory')
   };
+}
+
+/** Deletes items and everything hanging off them: purchases, watched stores and their price history. */
+function removeItemsDeep_(db, itemIds) {
+  if (!itemIds.length) return;
+  var sourceIds = db.Sources.filter(function (s) { return itemIds.indexOf(s.item_id) !== -1; }).map(function (s) { return s.id; });
+  removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return sourceIds.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
+  removeIds_('Sources', sourceIds);
+  removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
+  removeIds_('Items', itemIds);
+}
+
+/**
+ * Makes an item's watched stores match `wanted` (cleaned offers). Stores already watched
+ * (same store and product) keep their row and history; new ones start with today's price.
+ * Returns the item's sources afterwards.
+ */
+function replaceSources_(db, item, wanted, email) {
+  var existing = db.Sources.filter(function (s) { return s.item_id === item.id; });
+  var keyOf = function (s) { return (String(s.store) + '|' + String(s.product_id || s.title || s.url)).toLowerCase(); };
+  var wantedKeys = wanted.map(keyOf);
+  var drop = existing.filter(function (s) { return wantedKeys.indexOf(keyOf(s)) === -1; }).map(function (s) { return s.id; });
+  removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return drop.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
+  removeIds_('Sources', drop);
+  var now = new Date().toISOString();
+  var kept = existing.filter(function (s) { return drop.indexOf(s.id) === -1; }).map(keyOf);
+  wanted.forEach(function (w) {
+    if (kept.indexOf(keyOf(w)) !== -1) return;
+    var src = insert_('Sources', { item_id: item.id, store: w.store, title: w.title, url: w.url, product_id: w.product_id,
+      current_price: w.price, lowest_price: w.price, first_price: w.price, last_checked: now }, email);
+    insert_('PriceHistory', { source_id: src.id, price: w.price, checked_at: now }, email);
+  });
+  return readAll_('Sources').filter(function (s) { return s.item_id === item.id; }).map(clean_);
 }
 
 function todayYmd_() {
@@ -70,6 +105,8 @@ var DATA_ACTIONS = {
       lists: v.lists.map(clean_),
       items: v.items.map(clean_),
       purchases: v.purchases.map(clean_),
+      sources: v.sources.map(clean_),
+      priceSearch: serpUsage_(),
       serverTime: new Date().toISOString()
     };
   },
@@ -102,9 +139,7 @@ var DATA_ACTIONS = {
     var db = loadAll_();
     var person = findVisiblePerson_(db, p.id, user.email);
     var listIds = db.Lists.filter(function (l) { return l.person_id === person.id; }).map(function (l) { return l.id; });
-    var itemIds = db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; });
-    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
-    removeIds_('Items', itemIds);
+    removeItemsDeep_(db, db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; }));
     removeIds_('Lists', listIds);
     removeIds_('Dates', db.Dates.filter(function (d) { return d.person_id === person.id; }).map(function (d) { return d.id; }));
     removeIds_('People', [person.id]);
@@ -185,27 +220,44 @@ var DATA_ACTIONS = {
   deleteList: function (l, user) {
     var db = loadAll_();
     var list = findVisibleList_(db, l.id, user.email);
-    var itemIds = db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; });
-    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
-    removeIds_('Items', itemIds);
+    removeItemsDeep_(db, db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; }));
     removeIds_('Lists', [list.id]);
     return { deleted: list.id };
   },
 
+  /**
+   * Payload: { id?, list_id, name, url, description, on_buy_now?, target_price?, search_query?, sources? }
+   * sources (optional): the store offers to watch, [{ store, title, price, product_id, url }].
+   * Sending sources replaces the watched stores; an empty array stops watching.
+   */
   saveItem: function (i, user) {
     var fields = cleanItem_(i);
+    var wanted = Array.isArray(i.sources) ? i.sources.slice(0, 20).map(cleanSource_) : null;
     var db = loadAll_();
     var existing = i.id ? db.Items.filter(function (r) { return r.id === i.id; })[0] : null;
     var listId = i.list_id || (existing && existing.list_id);
     findVisibleList_(db, listId, user.email);
+    var saved;
     if (existing) {
       findVisibleList_(db, existing.list_id, user.email);
       fields.list_id = listId;
-      return { item: clean_(update_('Items', existing.id, fields)) };
+      saved = update_('Items', existing.id, fields);
+    } else {
+      saved = insert_('Items', Object.assign({
+        id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
+      }, fields), user.email);
     }
-    return { item: clean_(insert_('Items', Object.assign({
-      id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
-    }, fields), user.email)) };
+    var sources = null;
+    if (wanted) {
+      sources = replaceSources_(db, saved, wanted, user.email);
+      saved = update_('Items', saved.id, { watch: sources.length > 0 && saved.status !== 'bought' });
+    }
+    return { item: clean_(saved), sources: sources };
+  },
+
+  /** Store search for an item. Payload: { query }. */
+  searchPrices: function (p) {
+    return searchPrices_(p.query);
   },
 
   deleteItem: function (i, user) {
@@ -213,8 +265,7 @@ var DATA_ACTIONS = {
     var item = db.Items.filter(function (r) { return r.id === i.id; })[0];
     if (!item) return { deleted: i.id };
     findVisibleList_(db, item.list_id, user.email);
-    removeIds_('Purchases', purchaseIdsFor_(db, [item.id]));
-    removeIds_('Items', [item.id]);
+    removeItemsDeep_(db, [item.id]);
     return { deleted: item.id };
   },
 

@@ -9,7 +9,7 @@
 
   // ---------- routing ----------
   // #buy  #lists  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
-  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id/edit  #bought/:itemId?from=buy|list
+  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id  #item/:id/edit?find=1  #bought/:itemId?from=buy|list
   function route() {
     const raw = location.hash.replace(/^#/, '') || 'buy';
     const [path, qs] = raw.split('?');
@@ -35,7 +35,7 @@
       case 'person': return r.isNew || r.sub === 'edit' ? V.personForm(r.id, r.query) : V.personView(r.id);
       case 'date': return V.dateForm(r.id, r.query);
       case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
-      case 'item': return V.itemForm(r.id, r.query);
+      case 'item': return r.isNew || r.sub === 'edit' ? V.itemForm(r.id, r.query) : V.itemView(r.id);
       case 'bought': return V.boughtForm(r.id, r.query);
       default: return V.listsTab();
     }

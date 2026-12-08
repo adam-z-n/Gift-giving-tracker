@@ -4,7 +4,7 @@
 const crypto = require('node:crypto');
 const { loadScripts } = require('./helpers');
 
-const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'Auth.js', 'DeviceAuth.js', 'Api.js'];
+const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'PriceSearch.js', 'Auth.js', 'DeviceAuth.js', 'Api.js'];
 
 class FakeRange {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr, nc }); }
@@ -58,8 +58,32 @@ class FakeSpreadsheet {
 }
 
 /** Creates a backend with fresh, empty data. allowed: list of allowed emails. */
+/** Canned Google Shopping results for any search, priced around a base that tests can change. */
+function makeFakeSerp() {
+  return {
+    base: 40,
+    status: 200,
+    respond(q) {
+      if (this.status !== 200) return { status: this.status, body: { error: 'Invalid API key. Your API key should be here.' } };
+      if (/nothing/i.test(q)) return { status: 200, body: { error: "Google Shopping hasn't returned any results for this query." } };
+      const b = this.base;
+      const r = (pos, source, price, extra = {}) => Object.assign({ position: pos, title: q, product_id: `pid-${source.toLowerCase().replace(/\W/g, '')}`,
+        product_link: `https://www.google.com/shopping/product/${pos}`, source, price: `$${price.toFixed(2)}`, extracted_price: price }, extra);
+      return { status: 200, body: { shopping_results: [
+        r(1, 'Amazon.com', b + 4.5, { delivery: 'Free delivery' }),
+        r(2, 'Target', b + 2.99),
+        r(3, 'Walmart', b + 6, { extracted_old_price: b + 12, old_price: `$${(b + 12).toFixed(2)}` }),
+        r(4, 'Target', b + 9.99), // same store and title, pricier: dropped
+        r(5, 'Toy Shop', b + 9.95, { title: `${q} (similar)` }),
+        { position: 6, title: 'No price listed', source: 'Mystery' },
+      ] } };
+    },
+  };
+}
+
 function createBackend(allowed = ['adam@example.com', 'partner@example.com'], extraProps = {}) {
   const ss = new FakeSpreadsheet();
+  const fakeSerp = makeFakeSerp();
   const props = Object.assign({ OAUTH_CLIENT_ID: 'test-client', ALLOWED_EMAILS: allowed.join(',') }, extraProps);
   const cache = new Map();
   const sandbox = {
@@ -77,8 +101,15 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com'], ex
       base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64url'),
     },
     UrlFetchApp: {
-      // Fake tokeninfo: the token is "email" or "email|Name".
+      calls: [],
+      // Fake tokeninfo: the token is "email" or "email|Name". SerpApi calls go to fakeSerp.
       fetch(url) {
+        if (url.startsWith('https://serpapi.com/')) {
+          this.calls.push(url);
+          const q = decodeURIComponent(new URL(url).searchParams.get('q'));
+          const { status, body } = fakeSerp.respond(q);
+          return { getResponseCode: () => status, getContentText: () => JSON.stringify(body) };
+        }
         const token = decodeURIComponent(url.split('id_token=')[1]);
         let [email, name] = token.split('|');
         if (token.split('.').length === 3) { // a fake JWT from the browser tests
@@ -103,7 +134,7 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com'], ex
     const res = ctx.doPost({ postData: { contents: JSON.stringify({ token, action, payload }) } });
     return JSON.parse(res.text);
   }
-  return { call, ss, ctx, props, cache };
+  return { call, ss, ctx, props, cache, fakeSerp, fetches: sandbox.UrlFetchApp.calls };
 }
 
 module.exports = { createBackend, BACKEND_FILES };

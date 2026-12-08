@@ -82,6 +82,20 @@ Set up each phone with a setup link: see **Phone setup links** below.
 
 ---
 
+## Store prices (SerpApi)
+
+Price search uses [SerpApi](https://serpapi.com)'s Google Shopping results. The free plan allows 250 searches a month and doesn't need a card.
+
+1. Sign up at serpapi.com and copy your **API key** from your account page.
+2. In Apps Script, go to **Project Settings → Script Properties**, add `SERPAPI_KEY` with the key as its value, and save.
+
+Until the key is there, the app says price search isn't set up and saves items as links.
+
+- **What uses a search:** each **Find prices** or **Search again** (repeating the same search within 6 hours is free), and, from the next update, one per watched item each week.
+- **Budget:** searches are counted per month in the **Settings** tab (`serpapi_calls:YYYY-MM`). The add-item screen shows how many are left. At 250 the app stops searching until the next month.
+- **Paid plan:** if you ever upgrade SerpApi, set the `SERPAPI_MONTHLY_LIMIT` Script Property to the new number.
+- **Links:** store offers open Google Shopping's page for that product, which links on to the store. A link you paste yourself is kept as the item's main link.
+
 ## Phone setup links (how sign-in works now)
 
 Phones don't sign in with Google. Each phone is **set up once** with a private, one-time setup link and then stays connected. Google sign-in is still built in, so switching back is a one-line change (see below).

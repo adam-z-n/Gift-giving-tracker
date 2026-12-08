@@ -68,7 +68,22 @@ function cleanItem_(i) {
     description: text_(i.description, 'Description', 1000, false)
   };
   if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
+  if (i.target_price !== undefined) out.target_price = money_(i.target_price, 'Target price');
+  if (i.search_query !== undefined) out.search_query = text_(i.search_query, 'Search', 120, false);
   return out;
+}
+
+/** A store offer chosen for watching. */
+function cleanSource_(s) {
+  var price = money_(s.price, 'Store price');
+  if (!(price > 0)) throw new AppError('invalid', 'Each store needs a price.');
+  return {
+    store: text_(s.store, 'Store', 80, true),
+    title: text_(s.title, 'Product name', 200, false),
+    url: url_(s.url),
+    product_id: text_(s.product_id, 'Product id', 200, false),
+    price: price
+  };
 }
 
 /** A money amount like 27.5 or '$1,027.50'. Returns a number rounded to cents, or '' when blank. */

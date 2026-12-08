@@ -2,6 +2,7 @@
 // in-memory sheet at /api. Google sign-in is faked (see tests/fake-gas.js).
 //   node tools/dev-server.js [port]                 then open http://localhost:8080
 //   AUTH_MODE=google node tools/dev-server.js       to try the Google sign-in screens
+//   NO_SERP=1 node tools/dev-server.js              to try it without a SerpApi key
 // Phone setup links for local testing: open http://localhost:8080/__setup-links
 const http = require('node:http');
 const fs = require('node:fs');
@@ -11,7 +12,9 @@ const { createBackend } = require('../tests/fake-gas');
 const port = Number(process.argv[2] || 8080);
 const web = path.join(__dirname, '..', 'web');
 const authMode = process.env.AUTH_MODE === 'google' ? 'google' : 'device';
-const backend = createBackend(undefined, { APP_URL: `http://localhost:${port}/` });
+// Store search uses canned results (tests/fake-gas.js). NO_SERP=1 tries the "not set up yet" screens.
+const backend = createBackend(undefined, Object.assign({ APP_URL: `http://localhost:${port}/` },
+  process.env.NO_SERP ? {} : { SERPAPI_KEY: 'dev-fake-key' }));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 http.createServer((req, res) => {
