@@ -2,7 +2,7 @@
 // Changes appear on screen at once and save in the background; if a save fails,
 // the user is told and the data is reloaded from the server.
 (function () {
-  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [] };
+  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [], purchases: [] };
   const listeners = new Set();
   let pending = 0;
   const noop = () => {};
@@ -54,9 +54,13 @@
   const listsFor = (personId) => state.lists.filter((l) => l.person_id === personId);
   const itemsIn = (listId) => state.items.filter((i) => i.list_id === listId);
   const isMine = (row) => !!row && !!state.me && row.owner_email === state.me.email;
+  const purchaseFor = (itemId) => state.purchases.find((p) => p.item_id === itemId) || null;
+  const otherUsers = () => state.users.filter((u) => state.me && u.email !== state.me.email);
 
+  /** A display name for an email; text that isn't an email (someone else's name) is shown as is. */
   function nameOf(email) {
     if (!email) return '';
+    if (!String(email).includes('@')) return email;
     const u = state.users.find((x) => x.email === email);
     return (u && u.name) || email.split('@')[0];
   }
@@ -102,6 +106,8 @@
 
   async function deletePerson(id) {
     const listIds = listsFor(id).map((l) => l.id);
+    const itemIds = state.items.filter((i) => listIds.includes(i.list_id)).map((i) => i.id);
+    drop('purchases', (p) => itemIds.includes(p.item_id));
     drop('items', (i) => listIds.includes(i.list_id));
     drop('lists', (l) => l.person_id === id);
     drop('dates', (d) => d.person_id === id);
@@ -153,6 +159,8 @@
   }
 
   async function deleteList(id) {
+    const itemIds = itemsIn(id).map((i) => i.id);
+    drop('purchases', (p) => itemIds.includes(p.item_id));
     drop('items', (i) => i.list_id === id);
     drop('lists', (l) => l.id === id);
     emit();
@@ -171,15 +179,51 @@
   /** Deletes an item and returns an undo function that puts it back. */
   async function deleteItem(id) {
     const old = item(id);
+    drop('purchases', (p) => p.item_id === id);
     drop('items', (i) => i.id === id); emit();
     commit('deleteItem', { id }).catch(noop);
-    return () => saveItem(Object.assign({}, old));
+    return () => saveItem(Object.assign({}, old, { status: 'open' }));
+  }
+
+  function setBuyNow(id, on) {
+    const it = item(id);
+    if (!it) return;
+    it.on_buy_now = on; emit();
+    commit('setBuyNow', { id, on }, (d) => { upsert('items', d.item); emit(); }).catch(noop);
+  }
+
+  /** fields: { paid_by, price_paid, store, going_to, gift_from, purchased_at } */
+  function markBought(itemId, fields) {
+    const it = item(itemId);
+    if (!it) return;
+    const existing = purchaseFor(itemId);
+    const row = Object.assign({ id: existing ? existing.id : uuid(), item_id: itemId, purchased_at: Dates.today() }, fields);
+    if (row.price_paid !== '' && row.price_paid != null) row.price_paid = Number(String(row.price_paid).replace(/[$,\s]/g, '')) || 0;
+    drop('purchases', (p) => p.item_id === itemId);
+    state.purchases.push(row);
+    Object.assign(it, { status: 'bought', watch: false });
+    emit();
+    commit('markBought', Object.assign({}, fields, { id: row.id, item_id: itemId }), (d) => {
+      drop('purchases', (p) => p.item_id === itemId);
+      state.purchases.push(d.purchase);
+      upsert('items', d.item); emit();
+    }).catch(noop);
+  }
+
+  function unmarkBought(itemId) {
+    const it = item(itemId);
+    if (!it) return;
+    drop('purchases', (p) => p.item_id === itemId);
+    it.status = 'open'; emit();
+    commit('unmarkBought', { item_id: itemId }, (d) => { upsert('items', d.item); emit(); }).catch(noop);
   }
 
   window.Store = {
     state, subscribe, load, uuid,
     isSaving: () => pending > 0,
     person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
-    savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem
+    purchaseFor, otherUsers,
+    savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem,
+    setBuyNow, markBought, unmarkBought
   };
 })();

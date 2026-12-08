@@ -9,7 +9,7 @@
 
   // ---------- routing ----------
   // #buy  #lists  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
-  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id/edit
+  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id/edit  #bought/:itemId?from=buy|list
   function route() {
     const raw = location.hash.replace(/^#/, '') || 'buy';
     const [path, qs] = raw.split('?');
@@ -18,11 +18,14 @@
     return { kind, id: id === 'new' ? null : id, isNew: id === 'new', sub, query, key: raw };
   }
 
-  function tabFor(kind) { return ['buy', 'ideas'].includes(kind) ? kind : 'lists'; }
+  function tabFor(kind) {
+    if (kind === 'bought') return route().query.from === 'buy' ? 'buy' : 'lists';
+    return ['buy', 'ideas'].includes(kind) ? kind : 'lists';
+  }
 
   // Forms aren't redrawn when data changes in the background, so typing isn't lost.
   const FORMS = new Set(['person/new', 'person/edit', 'date/new', 'date/edit', 'list/new', 'list/edit', 'item/new', 'item/edit']);
-  function isForm(r) { return FORMS.has(`${r.kind}/${r.isNew ? 'new' : r.sub}`); }
+  function isForm(r) { return r.kind === 'bought' || FORMS.has(`${r.kind}/${r.isNew ? 'new' : r.sub}`); }
 
   function viewFor(r) {
     const V = Views;
@@ -33,6 +36,7 @@
       case 'date': return V.dateForm(r.id, r.query);
       case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
       case 'item': return V.itemForm(r.id, r.query);
+      case 'bought': return V.boughtForm(r.id, r.query);
       default: return V.listsTab();
     }
   }
@@ -44,6 +48,7 @@
       viewEl.innerHTML = '<div class="card" role="status"><strong>Loading your lists…</strong></div>';
       return;
     }
+    if (r.key !== lastKey && r.kind === 'list' && !r.isNew && !r.sub) Views.resetListFilter();
     const v = viewFor(r);
     const scroll = r.key === lastKey ? window.scrollY : 0;
     viewEl.innerHTML = v.html;
@@ -64,9 +69,11 @@
 
   // ---------- loading & refreshing ----------
   let loading = null;
+  let loadedAt = 0;
   function refresh(quiet) {
     if (loading) return loading;
     loading = Store.load()
+      .then((st) => { loadedAt = Date.now(); return st; })
       .catch((e) => {
         if (e.code === 'expired' || e.code === 'signed_out') { Auth.signOut(); return; }
         if (!quiet || !Store.state.loaded) showLoadError(e);
@@ -146,7 +153,13 @@
     if (btn.dataset.action === 'signout') Auth.signOut();
   });
 
-  window.addEventListener('hashchange', () => { if (!appEl.hidden) render(); });
+  window.addEventListener('hashchange', () => {
+    if (appEl.hidden) return;
+    render();
+    // Switching tabs picks up the other person's changes, at most every 30 seconds.
+    const r = route();
+    if (['buy', 'lists', 'ideas'].includes(r.kind) && Date.now() - loadedAt > 30000 && !Store.isSaving()) refresh(true);
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;

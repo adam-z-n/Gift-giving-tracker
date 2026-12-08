@@ -4,6 +4,22 @@
   const S = Store;
 
   // ---------- small pieces ----------
+  function money(n) {
+    if (n === '' || n === null || n === undefined || isNaN(Number(n))) return '';
+    return '$' + Number(n).toFixed(2).replace(/\.00$/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function boughtLine(i) {
+    const p = S.purchaseFor(i.id);
+    if (!p) return 'Bought';
+    return ['Bought', `paid by ${esc(S.nameOf(p.paid_by))}`, p.price_paid !== '' ? esc(money(p.price_paid)) : '',
+      p.store ? `at ${esc(p.store)}` : ''].filter(Boolean).join(' · ').replace('Bought · paid', 'Paid');
+  }
+
+  function buyNowButton(i) {
+    const on = i.on_buy_now === true;
+    return `<button type="button" class="pill-toggle" data-buynow="${esc(i.id)}" aria-pressed="${on}">${on ? '★ On Buy now' : '☆ Buy now'}</button>`;
+  }
   function when(o) {
     if (!o) return '';
     return `${esc(Dates.label(o.ymd, Dates.today()))} · ${esc(Dates.countdown(o.days))}`;
@@ -55,7 +71,7 @@
       return ka - kb || a.name.localeCompare(b.name);
     });
     const html = `
-      <div class="view-header"><h1>Lists</h1><a class="button small" href="#item/new">+ Add item</a></div>
+      <div class="view-header"><h1>Lists</h1></div>
       <div class="section-head"><h2 class="section-label">People</h2><a href="#person/new">+ Add person</a></div>
       ${people.length ? `<div class="stack">${people.map((p) => `
         <a class="row-card" href="#person/${esc(p.id)}">
@@ -334,6 +350,37 @@
 
   // ---------- A list ----------
   let listFilter = 'all';
+  /** Called when arriving at a list from another screen, so it opens on "All". */
+  function resetListFilter() { listFilter = 'all'; }
+
+  function itemCard(i, from) {
+    const bought = i.status === 'bought';
+    const url = safeUrl(i.url);
+    return `
+        <div class="item-card ${bought ? 'is-bought' : ''}">
+          <div class="item-top">
+            <a class="item-main" href="#item/${esc(i.id)}/edit">
+              <span class="row-title">${esc(i.name)}</span>
+              ${i.description ? `<span class="row-sub clamp">${esc(i.description)}</span>` : ''}
+              <span class="row-sub">${bought ? boughtLine(i) : `${url ? 'Link only' : 'No link'} · Added by ${esc(S.nameOf(i.added_by))}`}</span>
+            </a>
+            ${url ? `<a class="open-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open link for ${esc(i.name)}">Open${ICONS.external}</a>` : ''}
+          </div>
+          <div class="item-actions">
+            ${bought ? `<a class="pill-toggle" href="#bought/${esc(i.id)}?from=${from}">Edit purchase</a>`
+              : `${buyNowButton(i)}<a class="pill-toggle" href="#bought/${esc(i.id)}?from=${from}">Bought</a>`}
+          </div>
+        </div>`;
+  }
+
+  function bindItemActions(root) {
+    root.querySelectorAll('[data-buynow]').forEach((b) => b.addEventListener('click', () => {
+      const it = S.item(b.dataset.buynow);
+      const on = !(it.on_buy_now === true);
+      S.setBuyNow(it.id, on);
+      toast(on ? `“${it.name}” is on Buy now.` : `“${it.name}” is off Buy now.`);
+    }));
+  }
 
   function listView(id) {
     const l = S.list(id);
@@ -343,30 +390,104 @@
     const all = S.itemsIn(id).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     const open = all.filter((i) => i.status !== 'bought');
     const bought = all.filter((i) => i.status === 'bought');
-    const shown = listFilter === 'bought' ? bought : open;
+    const onBuyNow = open.filter((i) => i.on_buy_now === true);
+    const shown = listFilter === 'bought' ? bought : listFilter === 'buynow' ? onBuyNow : open.concat(bought);
+    const empty = { all: 'No ideas yet. Add the first one below.', buynow: 'Nothing from this list is on Buy now. Tap “☆ Buy now” on an item to shortlist it.', bought: 'Nothing bought yet.' }[listFilter];
     const html = `
       <div class="view-header">${backLink(p ? `#person/${p.id}` : '#lists', p ? p.name : 'Lists')}<a class="text-link" href="#list/${esc(id)}/edit">Edit</a></div>
       <h1>${esc(l.name)}</h1>
       <p class="muted">${p ? `For <a href="#person/${esc(p.id)}">${esc(p.name)}</a>` : 'No person'} · ${sharingLabel(l)} · ${open.length} idea${open.length === 1 ? '' : 's'}</p>
       <a class="date-button" href="#list/${esc(id)}/edit">${ICONS.calendar}${d ? `<span><strong>${esc(Dates.label(d.ymd, Dates.today()))}</strong> · ${esc(Dates.countdown(d.days))}${d.label ? ` · ${esc(d.label)}` : ''}</span><span class="text-link">Edit date</span>` : '<span>No date</span><span class="text-link">Add a date</span>'}</a>
       <div class="filters" role="group" aria-label="Show">
-        <button type="button" data-filter="all" aria-pressed="${listFilter !== 'bought'}">To buy (${open.length})</button>
+        <button type="button" data-filter="all" aria-pressed="${listFilter === 'all'}">All (${all.length})</button>
+        <button type="button" data-filter="buynow" aria-pressed="${listFilter === 'buynow'}">Buy now (${onBuyNow.length})</button>
         <button type="button" data-filter="bought" aria-pressed="${listFilter === 'bought'}">Bought (${bought.length})</button>
       </div>
-      ${shown.length ? `<div class="stack">${shown.map((i) => `
-        <div class="item-card ${i.status === 'bought' ? 'is-bought' : ''}">
-          <a class="item-main" href="#item/${esc(i.id)}/edit">
-            <span class="row-title">${esc(i.name)}</span>
-            ${i.description ? `<span class="row-sub clamp">${esc(i.description)}</span>` : ''}
-            <span class="row-sub">${safeUrl(i.url) ? 'Link only' : 'No link'} · Added by ${esc(S.nameOf(i.added_by))}</span>
-          </a>
-          ${safeUrl(i.url) ? `<a class="open-link" href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer" aria-label="Open link for ${esc(i.name)}">Open${ICONS.external}</a>` : ''}
-        </div>`).join('')}</div>`
-        : `<div class="card empty"><span class="muted">${listFilter === 'bought' ? 'Nothing bought yet. Marking items bought arrives in the next update.' : 'No ideas yet. Add the first one below.'}</span></div>`}
+      ${shown.length ? `<div class="stack">${shown.map((i) => itemCard(i, 'list')).join('')}</div>`
+        : `<div class="card empty"><span class="muted">${empty}</span></div>`}
       <a class="button wide sticky-bottom" href="#item/new?list=${esc(id)}">+ Add to ${esc(l.name)}</a>`;
 
     function bind(root, rerender) {
       root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { listFilter = b.dataset.filter; rerender(); }));
+      bindItemActions(root);
+    }
+    return { html, bind };
+  }
+
+  // ---------- Mark as bought ----------
+  function boughtForm(itemId, query) {
+    const it = S.item(itemId);
+    if (!it) return notFound('item');
+    const l = S.list(it.list_id);
+    const p = l && l.person_id ? S.person(l.person_id) : null;
+    const existing = S.purchaseFor(it.id);
+    const me = S.state.me;
+    const others = S.otherUsers();
+    const back = query.from === 'buy' ? '#buy' : `#list/${it.list_id}`;
+    const paidBy = existing ? existing.paid_by : me.email;
+    const knownPayer = [me.email].concat(others.map((u) => u.email)).includes(paidBy);
+    const v = existing || { price_paid: '', store: '', going_to: p ? p.name : '', gift_from: 'Both of us', purchased_at: Dates.today() };
+    const payers = [{ value: me.email, label: `${me.name || 'Me'} (you)` }]
+      .concat(others.map((u) => ({ value: u.email, label: u.name || u.email.split('@')[0] })))
+      .concat([{ value: 'other', label: 'Someone else' }]);
+    const fromChips = ['Both of us', me.name].concat(others.map((u) => u.name)).filter(Boolean);
+    const html = `
+      <div class="view-header">${backLink(back, 'Cancel')}<span class="muted small">From <strong>${esc(l ? l.name : '')}</strong></span></div>
+      <h1>${existing ? 'Edit purchase' : 'Mark as bought'}</h1>
+      <p class="lede">${esc(it.name)}</p>
+      <form class="form" novalidate>
+        <fieldset><legend>Who paid</legend>
+          <div class="segmented">
+            ${payers.map((x) => `<label><input type="radio" name="payer" value="${esc(x.value)}" ${(x.value === 'other' ? !knownPayer : x.value === paidBy) ? 'checked' : ''}><span>${esc(x.label)}</span></label>`).join('')}
+          </div>
+          <div class="field" data-other ${knownPayer ? 'hidden' : ''}><label for="other-payer">Their name</label><input id="other-payer" type="text" value="${esc(knownPayer ? '' : paidBy)}" placeholder="e.g. Grandma" autocomplete="off"></div>
+        </fieldset>
+        <div class="two-up">
+          ${field('price', 'Price paid', v.price_paid === '' ? '' : String(v.price_paid), { inputmode: 'decimal', optional: true, placeholder: '$0.00' })}
+          ${field('store', 'Store', v.store, { optional: true, placeholder: 'e.g. Target' })}
+        </div>
+        <fieldset class="card-fieldset"><legend>The gift</legend>
+          ${field('going', 'Going to', v.going_to, { optional: true, placeholder: 'Who will open it' })}
+          ${field('from', 'Gift from', v.gift_from, { hint: 'Change this if you bought it for someone else to give.' })}
+          <div class="chips" role="group" aria-label="Gift from suggestions">${fromChips.map((c) => `<button type="button" class="chip" data-from="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+        </fieldset>
+        ${field('when', 'Date bought', v.purchased_at, { type: 'date' })}
+        ${formError()}
+        <button class="button wide" type="submit">${existing ? 'Save' : 'Save · stop watching price'}</button>
+        ${existing ? '<button class="button danger wide" type="button" data-unmark>Not bought after all</button>' : ''}
+      </form>`;
+
+    function bind(root) {
+      const form = root.querySelector('form');
+      const other = root.querySelector('[data-other]');
+      form.querySelectorAll('input[name=payer]').forEach((r) => r.addEventListener('change', () => {
+        other.hidden = form.payer.value !== 'other';
+        if (!other.hidden) root.querySelector('#other-payer').focus();
+      }));
+      root.querySelectorAll('[data-from]').forEach((b) => b.addEventListener('click', () => { form.from.value = b.dataset.from; }));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        let payer = form.payer.value;
+        if (payer === 'other') {
+          payer = root.querySelector('#other-payer').value.trim();
+          if (!payer) { showError(root, 'Please say who paid.'); return; }
+        }
+        const price = form.price.value.trim();
+        if (price && !/^\$?\s*[\d,]+(\.\d{1,2})?$/.test(price)) { showError(root, 'Price should be an amount like 27.50'); form.price.focus(); return; }
+        S.markBought(it.id, {
+          paid_by: payer, price_paid: price, store: form.store.value.trim(), going_to: form.going.value.trim(),
+          gift_from: form.from.value.trim() || 'Both of us', purchased_at: form.when.value || Dates.today()
+        });
+        toast(existing ? 'Purchase updated.' : `“${it.name}” marked bought.`);
+        location.hash = back;
+      });
+      const un = root.querySelector('[data-unmark]');
+      if (un) un.addEventListener('click', () => {
+        if (!confirm(`Mark “${it.name}” as not bought? The purchase details will be cleared.`)) return;
+        S.unmarkBought(it.id);
+        toast(`“${it.name}” is back on the list.`);
+        location.hash = back;
+      });
     }
     return { html, bind };
   }
@@ -408,6 +529,8 @@
         <div class="field"><label for="list">List</label>
           <select id="list" name="list">${lists.map((x) => `<option value="${esc(x.id)}" ${x.id === listId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
         </div>
+        <label class="check"><input type="checkbox" id="buynow" ${it && it.on_buy_now === true ? 'checked' : ''}> On Buy now <span class="hint inline">(shortlist it to buy soon)</span></label>
+        ${it && it.status === 'bought' ? `<p class="hint">${boughtLine(it)} · <a href="#bought/${esc(it.id)}">Edit purchase</a></p>` : ''}
         <p class="hint">Price watching across stores arrives in a later update. For now, items are saved as links.</p>
         ${formError()}
         <button class="button wide" type="submit">${it ? 'Save' : 'Save item'}</button>
@@ -439,7 +562,8 @@
         if (url && !/^https?:\/\/\S+$/i.test(url)) { showError(root, 'The link should start with http:// or https://'); return; }
         if (!name) { showError(root, 'Please give the item a name.'); form.name.focus(); return; }
         const target = form.list.value;
-        S.saveItem(Object.assign({}, it || {}, { list_id: target, name, url, description: form.description.value.trim() }));
+        S.saveItem(Object.assign({}, it || {}, { list_id: target, name, url, description: form.description.value.trim(),
+          on_buy_now: form.querySelector('#buynow').checked }));
         if (!it) toast(`Added to ${S.list(target).name}.`);
         location.hash = `#list/${target}`;
       });
@@ -454,14 +578,38 @@
     return { html, bind };
   }
 
-  // ---------- Buy now / Ideas placeholders ----------
+  // ---------- Buy now ----------
   function buyTab() {
+    const today = Dates.today();
+    const data = S.state;
+    const cards = Occasions.upcoming(data, today, 2);
+    const groups = Occasions.buyNowGroups(data, today);
     const html = `
       <div class="view-header"><h1>Buy now</h1></div>
-      <p class="muted">Your shortlist from every list, with upcoming dates.</p>
-      <div class="card empty"><strong>Coming in the next update</strong>
-        <span class="muted">You’ll be able to put items “On Buy now” and see them here, grouped by occasion.</span></div>
-      <a class="button secondary wide" href="#lists">Go to your lists</a>`;
+      <p class="muted">Your shortlist from every list.</p>
+      ${cards.length ? `<div class="countdowns">${cards.map((c, n) => `
+        <div class="countdown ${n === 0 ? 'first' : ''}">
+          <span class="countdown-when">${esc(Dates.countdown(c.days).replace(/^in /, 'In '))}</span>
+          <span class="countdown-title">${esc(c.title)}</span>
+          <span class="countdown-sub">${esc(Dates.label(c.ymd, today))} · ${c.toBuy || c.bought ? `${c.toBuy} to buy${c.bought ? ` · ${c.bought} done` : ''}` : 'nothing shortlisted'}</span>
+        </div>`).join('')}</div>` : ''}
+      ${groups.length ? groups.map((g) => `
+        <section class="occasion" aria-label="${esc(g.title)}">
+          <div class="section-head"><h2 class="section-label">${esc(g.title)}${g.ymd ? ` · ${esc(Dates.label(g.ymd, today))}` : ''}</h2>
+            <span class="muted small">${g.days !== null && g.days < 0 ? 'Passed' : g.days !== null ? esc(Dates.countdown(g.days)) : ''}</span></div>
+          <div class="group">${g.items.map(({ item, list, bought }) => `
+            <div class="group-row buy-row ${bought ? 'is-bought' : ''}">
+              <a class="row-main" href="#item/${esc(item.id)}/edit">
+                <span class="row-title">${esc(item.name)}</span>
+                <span class="row-sub">${bought ? boughtLine(item) : `From ${esc(list.name)}${safeUrl(item.url) ? ' · Link only' : ''}`}</span>
+              </a>
+              ${bought ? '<span class="done-label">Done</span>' : `<a class="pill-toggle" href="#bought/${esc(item.id)}?from=buy">Bought</a>`}
+            </div>`).join('')}</div>
+          ${g.spent ? `<p class="hint right">Spent so far: ${esc(money(g.spent))}</p>` : ''}
+        </section>`).join('')
+        : `<div class="card empty"><strong>Nothing shortlisted yet</strong>
+            <span class="muted">Open a list and tap “☆ Buy now” on the items you want to buy soon.</span></div>
+           <a class="button secondary wide" href="#lists">Go to your lists</a>`}`;
     return { html };
   }
 
@@ -477,5 +625,5 @@
     return { html };
   }
 
-  window.Views = { listsTab, personView, personForm, dateForm, listForm, listView, itemForm, buyTab, ideasTab, _nameFromUrl: nameFromUrl };
+  window.Views = { resetListFilter, listsTab, personView, personForm, dateForm, listForm, listView, itemForm, boughtForm, buyTab, ideasTab, _nameFromUrl: nameFromUrl };
 })();

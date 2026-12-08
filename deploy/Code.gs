@@ -248,7 +248,7 @@ function indexById_(rows) {
   return out;
 }
 
-/** Everything this email may see. db has People, Dates, Lists, Items arrays. */
+/** Everything this email may see. db has People, Dates, Lists, Items (and optionally Purchases) arrays. */
 function visibleData_(db, email) {
   var peopleById = indexById_(db.People);
   var people = db.People.filter(function (p) { return canSeePerson_(p, email); });
@@ -257,7 +257,9 @@ function visibleData_(db, email) {
   var lists = db.Lists.filter(function (l) { return !l.archived && canSeeList_(l, peopleById, email); });
   var seenLists = indexById_(lists);
   var items = db.Items.filter(function (i) { return !!seenLists[i.list_id]; });
-  return { people: people, dates: dates, lists: lists, items: items };
+  var seenItems = indexById_(items);
+  var purchases = (db.Purchases || []).filter(function (p) { return !!seenItems[p.item_id]; });
+  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases };
 }
 
 /**
@@ -334,10 +336,35 @@ function cleanDate_(d) {
 }
 
 function cleanItem_(i) {
-  return {
+  var out = {
     name: text_(i.name, 'Name', 120, true),
     url: url_(i.url),
     description: text_(i.description, 'Description', 1000, false)
+  };
+  if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
+  return out;
+}
+
+/** A money amount like 27.5 or '$1,027.50'. Returns a number rounded to cents, or '' when blank. */
+function money_(v, label) {
+  if (v === undefined || v === null || String(v).trim() === '') return '';
+  var n = Number(String(v).replace(/[$,\s]/g, ''));
+  if (!isFinite(n) || n < 0 || n > 1000000) throw new AppError('invalid', label + ' should be an amount like 27.50');
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * paid_by is an email (one of us) or a name typed in for someone else.
+ * purchased_at defaults to today (todayYmd).
+ */
+function cleanPurchase_(p, todayYmd) {
+  return {
+    paid_by: text_(p.paid_by, 'Who paid', 80, true),
+    price_paid: money_(p.price_paid, 'Price paid'),
+    store: text_(p.store, 'Store', 80, false),
+    going_to: text_(p.going_to, 'Going to', 80, false),
+    gift_from: text_(p.gift_from, 'Gift from', 80, false) || 'Both of us',
+    purchased_at: ymd_(p.purchased_at, 'Date bought', false) || todayYmd
   };
 }
 
@@ -352,8 +379,25 @@ function loadAll_() {
     People: readAll_('People'),
     Dates: readAll_('Dates'),
     Lists: readAll_('Lists'),
-    Items: readAll_('Items')
+    Items: readAll_('Items'),
+    Purchases: readAll_('Purchases')
   };
+}
+
+function todayYmd_() {
+  return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+/** Ids of purchases belonging to these items. */
+function purchaseIdsFor_(db, itemIds) {
+  return db.Purchases.filter(function (p) { return itemIds.indexOf(p.item_id) !== -1; }).map(function (p) { return p.id; });
+}
+
+function findVisibleItem_(db, id, email) {
+  var item = db.Items.filter(function (r) { return r.id === id; })[0];
+  if (!item) throw notFound_('item');
+  findVisibleList_(db, item.list_id, email);
+  return item;
 }
 
 function notFound_(what) { return new AppError('not_found', 'That ' + what + ' no longer exists, or isn’t shared with you.'); }
@@ -396,6 +440,7 @@ var DATA_ACTIONS = {
       dates: v.dates.map(clean_),
       lists: v.lists.map(clean_),
       items: v.items.map(clean_),
+      purchases: v.purchases.map(clean_),
       serverTime: new Date().toISOString()
     };
   },
@@ -428,7 +473,9 @@ var DATA_ACTIONS = {
     var db = loadAll_();
     var person = findVisiblePerson_(db, p.id, user.email);
     var listIds = db.Lists.filter(function (l) { return l.person_id === person.id; }).map(function (l) { return l.id; });
-    removeIds_('Items', db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; }));
+    var itemIds = db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; });
+    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
+    removeIds_('Items', itemIds);
     removeIds_('Lists', listIds);
     removeIds_('Dates', db.Dates.filter(function (d) { return d.person_id === person.id; }).map(function (d) { return d.id; }));
     removeIds_('People', [person.id]);
@@ -509,7 +556,9 @@ var DATA_ACTIONS = {
   deleteList: function (l, user) {
     var db = loadAll_();
     var list = findVisibleList_(db, l.id, user.email);
-    removeIds_('Items', db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; }));
+    var itemIds = db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; });
+    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
+    removeIds_('Items', itemIds);
     removeIds_('Lists', [list.id]);
     return { deleted: list.id };
   },
@@ -535,8 +584,45 @@ var DATA_ACTIONS = {
     var item = db.Items.filter(function (r) { return r.id === i.id; })[0];
     if (!item) return { deleted: i.id };
     findVisibleList_(db, item.list_id, user.email);
+    removeIds_('Purchases', purchaseIdsFor_(db, [item.id]));
     removeIds_('Items', [item.id]);
     return { deleted: item.id };
+  },
+
+  /** Puts an item on, or takes it off, the Buy now shortlist. */
+  setBuyNow: function (p, user) {
+    var db = loadAll_();
+    var item = findVisibleItem_(db, p.id, user.email);
+    return { item: clean_(update_('Items', item.id, { on_buy_now: p.on === true })) };
+  },
+
+  /**
+   * Records a purchase (or replaces the existing one) and marks the item bought.
+   * Payload: { item_id, paid_by, price_paid, store, going_to, gift_from, purchased_at }
+   */
+  markBought: function (p, user) {
+    var fields = cleanPurchase_(p, todayYmd_());
+    var db = loadAll_();
+    var item = findVisibleItem_(db, p.item_id, user.email);
+    var existing = db.Purchases.filter(function (r) { return r.item_id === item.id; });
+    var purchase;
+    if (existing.length) {
+      purchase = update_('Purchases', existing[0].id, fields);
+      removeIds_('Purchases', existing.slice(1).map(function (r) { return r.id; }));
+    } else {
+      purchase = insert_('Purchases', Object.assign({ id: p.id, item_id: item.id }, fields), user.email);
+    }
+    // Bought items stop being price-watched.
+    var saved = update_('Items', item.id, { status: 'bought', watch: false });
+    return { item: clean_(saved), purchase: clean_(purchase) };
+  },
+
+  /** "Not bought after all": clears the purchase and puts the item back to open. */
+  unmarkBought: function (p, user) {
+    var db = loadAll_();
+    var item = findVisibleItem_(db, p.item_id, user.email);
+    removeIds_('Purchases', purchaseIdsFor_(db, [item.id]));
+    return { item: clean_(update_('Items', item.id, { status: 'open' })) };
   }
 };
 

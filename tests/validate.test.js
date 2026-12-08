@@ -35,3 +35,14 @@ test('dates must be real calendar dates', () => {
 test('overly long text is refused with a readable message', () => {
   assert.throws(() => s.cleanItem_({ name: 'x'.repeat(121) }), (e) => invalid(e) && /too long/.test(e.message));
 });
+
+test('money amounts accept $ and commas, round to cents, and may be blank', () => {
+  assert.strictEqual(s.cleanPurchase_({ paid_by: 'a', price_paid: '$1,027.499' }, '2026-12-07').price_paid, 1027.5);
+  assert.strictEqual(s.cleanPurchase_({ paid_by: 'a', price_paid: '' }, '2026-12-07').price_paid, '');
+  assert.throws(() => s.cleanPurchase_({ paid_by: 'a', price_paid: '-3' }, '2026-12-07'), invalid);
+});
+
+test('a purchase defaults to today and to "Both of us"', () => {
+  const p = s.cleanPurchase_({ paid_by: 'adam@example.com' }, '2026-12-07');
+  assert.deepStrictEqual([p.purchased_at, p.gift_from], ['2026-12-07', 'Both of us']);
+});

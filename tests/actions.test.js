@@ -137,3 +137,82 @@ test('bad input gets a readable error', () => {
   assert.match(res.error.message, /no longer exists/);
   assert.strictEqual(call(A, 'savePerson', { name: '' }).error.code, 'invalid');
 });
+
+// ----- Phase 3: Buy now and purchases -----
+
+function setupList(call, opts = {}) {
+  const list = ok(call(A, 'saveList', { name: 'Christmas', visibility: opts.visibility || 'shared' })).list;
+  const item = ok(call(A, 'saveItem', { list_id: list.id, name: 'Marble run' })).item;
+  return { list, item };
+}
+
+test('items can be put on and taken off Buy now, by either of us on a shared list', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call);
+  assert.strictEqual(ok(call(B, 'setBuyNow', { id: item.id, on: true })).item.on_buy_now, true);
+  assert.strictEqual(ok(call(A, 'bootstrap')).items[0].on_buy_now, true);
+  ok(call(A, 'setBuyNow', { id: item.id, on: false }));
+  assert.strictEqual(ok(call(B, 'bootstrap')).items[0].on_buy_now, false);
+});
+
+test('marking bought records the purchase, stops price watching, and both of us see it', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call);
+  const r = ok(call(B, 'markBought', { item_id: item.id, paid_by: 'partner@example.com', price_paid: '$34.99', store: 'Target', going_to: 'Our kid' }));
+  assert.strictEqual(r.item.status, 'bought');
+  assert.strictEqual(r.item.watch, false);
+  assert.strictEqual(r.purchase.price_paid, 34.99);
+  assert.strictEqual(r.purchase.gift_from, 'Both of us', 'defaults to both of us');
+  assert.match(r.purchase.purchased_at, /^\d{4}-\d{2}-\d{2}$/);
+  const d = ok(call(A, 'bootstrap'));
+  assert.strictEqual(d.purchases.length, 1);
+  assert.strictEqual(d.purchases[0].store, 'Target');
+});
+
+test('marking bought again edits the same purchase, e.g. a gift for someone else to give', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call);
+  ok(call(A, 'markBought', { item_id: item.id, paid_by: 'adam@example.com', price_paid: 20 }));
+  ok(call(A, 'markBought', { item_id: item.id, paid_by: 'Grandma', price_paid: 20, gift_from: 'Grandma' }));
+  const d = ok(call(A, 'bootstrap'));
+  assert.strictEqual(d.purchases.length, 1);
+  assert.deepStrictEqual([d.purchases[0].paid_by, d.purchases[0].gift_from], ['Grandma', 'Grandma']);
+});
+
+test('"not bought after all" clears the purchase and reopens the item', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call);
+  ok(call(A, 'markBought', { item_id: item.id, paid_by: 'adam@example.com' }));
+  const r = ok(call(A, 'unmarkBought', { item_id: item.id }));
+  assert.strictEqual(r.item.status, 'open');
+  assert.strictEqual(ok(call(A, 'bootstrap')).purchases.length, 0);
+});
+
+test('purchases on "Only me" lists never reach the partner, and the partner can’t mark them', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call, { visibility: 'private' });
+  ok(call(A, 'markBought', { item_id: item.id, paid_by: 'adam@example.com', price_paid: 10 }));
+  assert.strictEqual(ok(call(B, 'bootstrap')).purchases.length, 0);
+  assert.strictEqual(call(B, 'markBought', { item_id: item.id, paid_by: 'x' }).error.code, 'not_found');
+  assert.strictEqual(call(B, 'setBuyNow', { id: item.id, on: true }).error.code, 'not_found');
+});
+
+test('deleting an item or its list also deletes its purchase', () => {
+  const { call } = createBackend();
+  const { list, item } = setupList(call);
+  ok(call(A, 'markBought', { item_id: item.id, paid_by: 'adam@example.com' }));
+  const other = ok(call(A, 'saveItem', { list_id: list.id, name: 'Kite' })).item;
+  ok(call(A, 'markBought', { item_id: other.id, paid_by: 'adam@example.com' }));
+  ok(call(A, 'deleteItem', { id: item.id }));
+  assert.strictEqual(ok(call(A, 'bootstrap')).purchases.length, 1);
+  ok(call(A, 'deleteList', { id: list.id }));
+  const d = ok(call(A, 'bootstrap'));
+  assert.deepStrictEqual([d.items.length, d.purchases.length], [0, 0]);
+});
+
+test('bad purchase input gets a readable error', () => {
+  const { call } = createBackend();
+  const { item } = setupList(call);
+  assert.match(call(A, 'markBought', { item_id: item.id, paid_by: '' }).error.message, /Who paid/);
+  assert.match(call(A, 'markBought', { item_id: item.id, paid_by: 'x', price_paid: 'lots' }).error.message, /amount/);
+});
