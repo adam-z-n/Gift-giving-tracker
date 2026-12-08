@@ -58,6 +58,12 @@ README.md       setup and update steps, written for a non-developer
   - **Link only, not watched** is allowed: a saved link with no price tracking.
 - **Adding items:** type a name or paste a link. There's a **Paste link** button. No iOS share-sheet integration: iOS doesn't let web apps receive shares. Copy and paste only for now.
 - **Store search on add:** one SerpApi Google Shopping search. Show the offers (store, price, short note). The user ticks the stores to watch and sets an optional target price.
+- **Store search as built in Phase 4 (`apps-script/PriceSearch.js`):**
+  - One `google_shopping` search per **Find prices**, using the item name or edited search words. `parseShopping_` keeps priced offers, one per store and title, cheapest first, at most 15.
+  - Results are cached 6 hours by search text. Usage is counted in Settings (`serpapi_calls:YYYY-MM`) and capped at `SERPAPI_MONTHLY_LIMIT` (default 250).
+  - SerpApi's `shopping_results` link to Google's product page (`product_link`), not the store. Getting store links needs a second (immersive product) search, which we skipped to save budget.
+  - Each watched store is a Sources row with `first_price` (so "down $X" can be shown), `current_price` and `lowest_price`. The first price is also written to PriceHistory.
+  - `saveItem` with `sources` replaces the watched set, keeping rows (and history) for stores still chosen. Items keep their `search_query` for re-checks.
 - **Price checks:** a weekly timed job reruns the search for each watched item, records the prices, and updates the current best price and the lowest price seen.
 - **Alerts:** when a watched price drops below the target, email **everyone who can view that list**. For a shared list that's both people; for an "Only me" list, just the owner.
 - **Buy now:** each item has an **On Buy now** toggle. The Buy now tab shows those items from every list, grouped by occasion. At the top it shows the next upcoming dates (list dates and profile dates) with countdowns.
@@ -89,7 +95,7 @@ These come from the approved design mockups. Bottom tabs, in this order: **Buy n
 2. **Lists:** a **People** section (each person with their next date and a Shared or Only me label, plus "+ Add person") and an **All lists** section (each list with its person or "No person", date, idea count and sharing label, plus "+ New list"). No "Add item" button here: items are added from inside a list.
 3. **A list:** a back link, the title, "For [person] · Shared · N ideas", a date button ("Jan 18 · in 43 days · Edit date"), and filters (All, On Buy now, Bought). Each item shows its best price and store, its price change or "link only", and who added it. Bought items are crossed out with "paid by" shown. A "+ Add to [list]" button sits at the bottom.
 4. **Add an item:** a "Name or link" field with a **Paste link** button, the store offers with checkboxes and a "Search again" link, a "Save the link only, don't watch prices" link, a description field, an optional target price, and "Save and watch N stores".
-5. **Item and prices:** the name, who added it and when, the description, the best price now with its change against the target, an 8-week price sparkline with a target line, the watched stores (price and an "Open" link for each), and the last check date. At the bottom: an **On Buy now** toggle and **Mark bought**.
+5. **Item and prices** (`#item/:id`; tapping an item in a list or on Buy now opens it, and editing is behind **Edit**): the name, who added it and when, the description, the best price now with its change against the target, an 8-week price sparkline with a target line, the watched stores (price and an "Open" link for each), and the last check date. At the bottom: an **On Buy now** toggle and **Mark bought**.
 6. **Mark as bought:** who paid (a 3-way toggle), price paid, store, "going to", "gift from", and "Save · stop watching price".
 7. **Person profile:** the name, a sharing switch, **Dates** (with yearly or one-time, and "+ Add date"), "About them" (likes, sizes, has, avoid), their lists ("+ New list"), and "Get ideas for [name]".
 8. **New list:** a name, **For** (person chips, "No person", "+ New person"), a **Date** choice (the person's dates, "A different date" or "No date"), a sharing switch that starts the same as the person's setting, and "Create list".
