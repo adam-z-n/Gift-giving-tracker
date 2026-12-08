@@ -28,6 +28,11 @@ This file is the project brief. Read it fully before planning or writing code. W
 - Avoid CORS preflights: send POST bodies as `Content-Type: text/plain` containing JSON, and handle Apps Script's redirect on responses.
 - **Decided:** this approach (confirmed before Phase 1). The fallback, if Google sign-in won't work inside the iPhone home-screen app, is serving the front end from Apps Script `HtmlService`.
 - As built in Phase 1: the token is checked against Google's `tokeninfo` endpoint, and a passing check is cached for up to 5 minutes (`apps-script/Auth.js`). The front end keeps the ID token in `localStorage` and asks Google for a fresh one silently when it expires (`web/auth.js`).
+- **Now in use: phone setup links (decided after Phase 3).** Google ID tokens last about an hour and silent refresh is unreliable in iPhone home-screen apps, so sign-in was a frequent chore.
+  - `makeSetupLinks()` (run in the editor) makes a one-time, 7-day code per allowed email. Redeeming it (`redeemInvite`, the only action without a token) gives the phone a random device key, sent as `dev_<key>`.
+  - Only SHA-256 hashes are stored, in the Invites and Devices tabs. A device is revoked by marking or deleting its Devices row, or by removing its email from `ALLOWED_EMAILS`.
+  - The code is in `apps-script/DeviceAuth.js` and the `DeviceAuth` half of `web/auth.js`.
+- **Keep both sign-in methods working.** Adam wants to be able to switch back to Google easily. `AUTH_MODE` in `web/config.js` (`device` | `google`) picks the front end; the `AUTH_MODE` Script Property (`both` by default | `device` | `google`) picks what the server accepts. Don't remove the Google code path.
 
 ### Repo layout
 ```
