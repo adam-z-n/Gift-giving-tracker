@@ -13,8 +13,9 @@ var SCHEMA = {
   Dates: ['person_id', 'label', 'date', 'repeats'],
   // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
   Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
-  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by'],
-  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked'],
+  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query'],
+  // One row per store being watched for an item. first_price is the price when it started being watched.
+  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked', 'title', 'first_price'],
   PriceHistory: ['source_id', 'price', 'checked_at'],
   Purchases: ['item_id', 'paid_by', 'price_paid', 'store', 'going_to', 'gift_from', 'purchased_at'],
   Users: ['email', 'name'],
@@ -99,7 +100,7 @@ function getSpreadsheet_(create) {
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '3';
+var SCHEMA_VERSION = '4';
 var SS_ = null;
 
 function sheet_(tab) {
@@ -262,7 +263,10 @@ function visibleData_(db, email) {
   var items = db.Items.filter(function (i) { return !!seenLists[i.list_id]; });
   var seenItems = indexById_(items);
   var purchases = (db.Purchases || []).filter(function (p) { return !!seenItems[p.item_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases };
+  var sources = (db.Sources || []).filter(function (s) { return !!seenItems[s.item_id]; });
+  var seenSources = indexById_(sources);
+  var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
+  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory };
 }
 
 /**
@@ -345,7 +349,22 @@ function cleanItem_(i) {
     description: text_(i.description, 'Description', 1000, false)
   };
   if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
+  if (i.target_price !== undefined) out.target_price = money_(i.target_price, 'Target price');
+  if (i.search_query !== undefined) out.search_query = text_(i.search_query, 'Search', 120, false);
   return out;
+}
+
+/** A store offer chosen for watching. */
+function cleanSource_(s) {
+  var price = money_(s.price, 'Store price');
+  if (!(price > 0)) throw new AppError('invalid', 'Each store needs a price.');
+  return {
+    store: text_(s.store, 'Store', 80, true),
+    title: text_(s.title, 'Product name', 200, false),
+    url: url_(s.url),
+    product_id: text_(s.product_id, 'Product id', 200, false),
+    price: price
+  };
 }
 
 /** A money amount like 27.5 or '$1,027.50'. Returns a number rounded to cents, or '' when blank. */
@@ -383,8 +402,43 @@ function loadAll_() {
     Dates: readAll_('Dates'),
     Lists: readAll_('Lists'),
     Items: readAll_('Items'),
-    Purchases: readAll_('Purchases')
+    Purchases: readAll_('Purchases'),
+    Sources: readAll_('Sources'),
+    PriceHistory: readAll_('PriceHistory')
   };
+}
+
+/** Deletes items and everything hanging off them: purchases, watched stores and their price history. */
+function removeItemsDeep_(db, itemIds) {
+  if (!itemIds.length) return;
+  var sourceIds = db.Sources.filter(function (s) { return itemIds.indexOf(s.item_id) !== -1; }).map(function (s) { return s.id; });
+  removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return sourceIds.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
+  removeIds_('Sources', sourceIds);
+  removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
+  removeIds_('Items', itemIds);
+}
+
+/**
+ * Makes an item's watched stores match `wanted` (cleaned offers). Stores already watched
+ * (same store and product) keep their row and history; new ones start with today's price.
+ * Returns the item's sources afterwards.
+ */
+function replaceSources_(db, item, wanted, email) {
+  var existing = db.Sources.filter(function (s) { return s.item_id === item.id; });
+  var keyOf = function (s) { return (String(s.store) + '|' + String(s.product_id || s.title || s.url)).toLowerCase(); };
+  var wantedKeys = wanted.map(keyOf);
+  var drop = existing.filter(function (s) { return wantedKeys.indexOf(keyOf(s)) === -1; }).map(function (s) { return s.id; });
+  removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return drop.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
+  removeIds_('Sources', drop);
+  var now = new Date().toISOString();
+  var kept = existing.filter(function (s) { return drop.indexOf(s.id) === -1; }).map(keyOf);
+  wanted.forEach(function (w) {
+    if (kept.indexOf(keyOf(w)) !== -1) return;
+    var src = insert_('Sources', { item_id: item.id, store: w.store, title: w.title, url: w.url, product_id: w.product_id,
+      current_price: w.price, lowest_price: w.price, first_price: w.price, last_checked: now }, email);
+    insert_('PriceHistory', { source_id: src.id, price: w.price, checked_at: now }, email);
+  });
+  return readAll_('Sources').filter(function (s) { return s.item_id === item.id; }).map(clean_);
 }
 
 function todayYmd_() {
@@ -444,6 +498,8 @@ var DATA_ACTIONS = {
       lists: v.lists.map(clean_),
       items: v.items.map(clean_),
       purchases: v.purchases.map(clean_),
+      sources: v.sources.map(clean_),
+      priceSearch: serpUsage_(),
       serverTime: new Date().toISOString()
     };
   },
@@ -476,9 +532,7 @@ var DATA_ACTIONS = {
     var db = loadAll_();
     var person = findVisiblePerson_(db, p.id, user.email);
     var listIds = db.Lists.filter(function (l) { return l.person_id === person.id; }).map(function (l) { return l.id; });
-    var itemIds = db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; });
-    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
-    removeIds_('Items', itemIds);
+    removeItemsDeep_(db, db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; }));
     removeIds_('Lists', listIds);
     removeIds_('Dates', db.Dates.filter(function (d) { return d.person_id === person.id; }).map(function (d) { return d.id; }));
     removeIds_('People', [person.id]);
@@ -559,27 +613,44 @@ var DATA_ACTIONS = {
   deleteList: function (l, user) {
     var db = loadAll_();
     var list = findVisibleList_(db, l.id, user.email);
-    var itemIds = db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; });
-    removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
-    removeIds_('Items', itemIds);
+    removeItemsDeep_(db, db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; }));
     removeIds_('Lists', [list.id]);
     return { deleted: list.id };
   },
 
+  /**
+   * Payload: { id?, list_id, name, url, description, on_buy_now?, target_price?, search_query?, sources? }
+   * sources (optional): the store offers to watch, [{ store, title, price, product_id, url }].
+   * Sending sources replaces the watched stores; an empty array stops watching.
+   */
   saveItem: function (i, user) {
     var fields = cleanItem_(i);
+    var wanted = Array.isArray(i.sources) ? i.sources.slice(0, 20).map(cleanSource_) : null;
     var db = loadAll_();
     var existing = i.id ? db.Items.filter(function (r) { return r.id === i.id; })[0] : null;
     var listId = i.list_id || (existing && existing.list_id);
     findVisibleList_(db, listId, user.email);
+    var saved;
     if (existing) {
       findVisibleList_(db, existing.list_id, user.email);
       fields.list_id = listId;
-      return { item: clean_(update_('Items', existing.id, fields)) };
+      saved = update_('Items', existing.id, fields);
+    } else {
+      saved = insert_('Items', Object.assign({
+        id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
+      }, fields), user.email);
     }
-    return { item: clean_(insert_('Items', Object.assign({
-      id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
-    }, fields), user.email)) };
+    var sources = null;
+    if (wanted) {
+      sources = replaceSources_(db, saved, wanted, user.email);
+      saved = update_('Items', saved.id, { watch: sources.length > 0 && saved.status !== 'bought' });
+    }
+    return { item: clean_(saved), sources: sources };
+  },
+
+  /** Store search for an item. Payload: { query }. */
+  searchPrices: function (p) {
+    return searchPrices_(p.query);
   },
 
   deleteItem: function (i, user) {
@@ -587,8 +658,7 @@ var DATA_ACTIONS = {
     var item = db.Items.filter(function (r) { return r.id === i.id; })[0];
     if (!item) return { deleted: i.id };
     findVisibleList_(db, item.list_id, user.email);
-    removeIds_('Purchases', purchaseIdsFor_(db, [item.id]));
-    removeIds_('Items', [item.id]);
+    removeItemsDeep_(db, [item.id]);
     return { deleted: item.id };
   },
 
@@ -628,6 +698,129 @@ var DATA_ACTIONS = {
     return { item: clean_(update_('Items', item.id, { status: 'open' })) };
   }
 };
+
+// ===== PriceSearch.js =====
+/**
+ * Store search with SerpApi's Google Shopping engine.
+ *
+ * - The SERPAPI_KEY Script Property holds the key. Without it, searching says it isn't set up.
+ * - Searches are counted per calendar month in the Settings tab (key "serpapi_calls:YYYY-MM").
+ *   At SERPAPI_MONTHLY_LIMIT (default 250, the free plan) searching stops until next month.
+ * - The same search within 6 hours is answered from a cache and costs nothing.
+ */
+var SERPAPI_URL = 'https://serpapi.com/search.json';
+var SERP_CACHE_SECONDS = 6 * 3600;
+var SERP_MAX_OFFERS = 15;
+
+function serpKey_() {
+  return String(PropertiesService.getScriptProperties().getProperty('SERPAPI_KEY') || '').trim();
+}
+
+function serpLimit_() {
+  var n = Number(PropertiesService.getScriptProperties().getProperty('SERPAPI_MONTHLY_LIMIT'));
+  return n > 0 ? Math.floor(n) : 250;
+}
+
+function serpMonthKey_() {
+  return 'serpapi_calls:' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM');
+}
+
+// ----- Settings tab (key/value) -----
+function settingGet_(key) {
+  var row = readAll_('Settings').filter(function (r) { return r.key === key; })[0];
+  return row ? row.value : '';
+}
+
+function settingSet_(key, value) {
+  return withLock_(function () {
+    var row = readAll_('Settings').filter(function (r) { return r.key === key; })[0];
+    var sheet = sheet_('Settings');
+    if (row) sheet.getRange(row._row, 2, 1, 1).setValues([[value]]);
+    else sheet.appendRow([key, value]);
+  });
+}
+
+/** { configured, used, limit } for this month. */
+function serpUsage_() {
+  return { configured: !!serpKey_(), used: Number(settingGet_(serpMonthKey_())) || 0, limit: serpLimit_() };
+}
+
+function countSerpCall_() {
+  return withLock_(function () {
+    var key = serpMonthKey_();
+    var used = (Number(settingGet_(key)) || 0) + 1;
+    settingSet_(key, used);
+    return used;
+  });
+}
+
+function priceNumber_(v) {
+  if (typeof v === 'number') return v;
+  var n = Number(String(v || '').replace(/[^0-9.]/g, ''));
+  return isFinite(n) ? n : 0;
+}
+
+/**
+ * Turns a SerpApi Google Shopping response into offers:
+ * [{ store, title, price, old_price, product_id, url, note }], cheapest first, one per store+title.
+ * Pure function, so it can be tested.
+ */
+function parseShopping_(json) {
+  var raw = [].concat(json && json.shopping_results || []);
+  (json && json.categorized_shopping_results || []).forEach(function (c) { raw = raw.concat(c.shopping_results || []); });
+  var best = {};
+  raw.forEach(function (r) {
+    var price = r.extracted_price !== undefined ? Number(r.extracted_price) : priceNumber_(r.price);
+    if (!r.source || !(price > 0)) return;
+    var old = r.extracted_old_price !== undefined ? Number(r.extracted_old_price) : priceNumber_(r.old_price);
+    var offer = {
+      store: String(r.source).slice(0, 80),
+      title: String(r.title || '').slice(0, 200),
+      price: Math.round(price * 100) / 100,
+      old_price: old > price ? Math.round(old * 100) / 100 : '',
+      product_id: String(r.product_id || '').slice(0, 200),
+      url: String(r.product_link || r.link || ''),
+      note: String(r.delivery || (old > price ? 'On sale' : '') || '').slice(0, 80)
+    };
+    var key = (offer.store + '|' + offer.title).toLowerCase();
+    if (!best[key] || best[key].price > offer.price) best[key] = offer;
+  });
+  return Object.keys(best).map(function (k) { return best[k]; })
+    .sort(function (a, b) { return a.price - b.price; })
+    .slice(0, SERP_MAX_OFFERS);
+}
+
+/** Runs (or reuses) a Google Shopping search. Returns { query, offers, usage, cached }. */
+function searchPrices_(query) {
+  var q = text_(query, 'Search', 120, true);
+  var key = serpKey_();
+  if (!key) throw new AppError('not_configured', 'Price search isn’t set up yet. Add SERPAPI_KEY in Script Properties.');
+
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'serp:' + sha256_(q.toLowerCase());
+  var hit = cache.get(cacheKey);
+  if (hit) return { query: q, offers: JSON.parse(hit), usage: serpUsage_(), cached: true };
+
+  var usage = serpUsage_();
+  if (usage.used >= usage.limit) {
+    throw new AppError('budget', 'You’ve used all ' + usage.limit + ' price searches for this month. Save the link only for now; searching starts again next month.');
+  }
+
+  var url = SERPAPI_URL + '?engine=google_shopping&gl=us&hl=en&q=' + encodeURIComponent(q) + '&api_key=' + encodeURIComponent(key);
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  var body = {};
+  try { body = JSON.parse(res.getContentText()); } catch (e) { body = {}; }
+  if (res.getResponseCode() !== 200 || body.error) {
+    var msg = String(body.error || ('HTTP ' + res.getResponseCode()));
+    if (/(no|any) results/i.test(msg)) return { query: q, offers: [], usage: usage, cached: false };
+    if (/invalid api key/i.test(msg)) throw new AppError('not_configured', 'The SerpApi key in Script Properties isn’t valid.');
+    throw new AppError('search_failed', 'Price search didn’t work just now (' + msg.slice(0, 120) + '). Try again, or save the link only.');
+  }
+  var used = countSerpCall_();
+  var offers = parseShopping_(body);
+  cache.put(cacheKey, JSON.stringify(offers), SERP_CACHE_SECONDS);
+  return { query: q, offers: offers, usage: { configured: true, used: used, limit: usage.limit }, cached: false };
+}
 
 // ===== Auth.js =====
 /**

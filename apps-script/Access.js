@@ -41,7 +41,10 @@ function visibleData_(db, email) {
   var items = db.Items.filter(function (i) { return !!seenLists[i.list_id]; });
   var seenItems = indexById_(items);
   var purchases = (db.Purchases || []).filter(function (p) { return !!seenItems[p.item_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases };
+  var sources = (db.Sources || []).filter(function (s) { return !!seenItems[s.item_id]; });
+  var seenSources = indexById_(sources);
+  var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
+  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory };
 }
 
 /**
