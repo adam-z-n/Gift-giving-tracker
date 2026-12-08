@@ -56,7 +56,8 @@ README.md       setup and update steps, written for a non-developer
 - **Price checks:** a weekly timed job reruns the search for each watched item, records the prices, and updates the current best price and the lowest price seen.
 - **Alerts:** when a watched price drops below the target, email **everyone who can view that list**. For a shared list that's both people; for an "Only me" list, just the owner.
 - **Buy now:** each item has an **On Buy now** toggle. The Buy now tab shows those items from every list, grouped by occasion. At the top it shows the next upcoming dates (list dates and profile dates) with countdowns.
-- **Marking bought:** record **who paid** (you, partner, someone else), price paid, store, **going to** (default: the list's person) and **gift from** (default: both of you; editable, for example when you buy something for Grandma to give). Marking an item bought stops its price checks.
+  - Decided in Phase 3: the countdown cards show the next two dates even if nothing is shortlisted for them. Groups go soonest first, then "Anytime" (lists with no date), then occasions already passed. Bought items stay crossed out until their occasion passes ("Anytime" ones for 30 days), and always stay in the list's Bought filter. "Spent so far" counts only what we paid (paid_by is one of our emails), not gifts someone else paid for. The logic is in `web/occasions.js`, with tests.
+- **Marking bought:** record **who paid** (you, partner, someone else), price paid, store, **going to** (default: the list's person) and **gift from** (default: both of you; editable, for example when you buy something for Grandma to give). Marking an item bought stops its price checks. "Not bought after all" clears the purchase. `paid_by` holds an email for us, or the typed name for someone else.
 - **Ideas:** only when the user asks. The user picks **a person**, **a list**, or **just brainstorming** (no person or list), types what they're shopping for, and gets a few suggestions, each with a short reason and a rough price. Any idea can be saved to a list.
 - **Style:** warm and plain. Cream background, dark ink text, a clay accent, Nunito headings, Nunito Sans body text. Large touch targets (at least 44px). It may be restyled later.
 
@@ -94,7 +95,7 @@ These come from the approved design mockups. Bottom tabs, in this order: **Buy n
 - **SerpApi:** stay within 250 searches/month. That's 1 search when adding an item, plus 1 per watched item per week, which allows about 40–50 watched items. Count calls in `Settings`. Skip or warn when close to the limit rather than failing silently. Don't run price checks on bought or link-only items.
 - **Apps Script:** keep the weekly job inside the 6-minute execution limit. Process items in batches and save progress so it can resume.
 - **Speed:** Apps Script calls take about 1–3 seconds. Update the screen right away (an optimistic update) and save in the background. Load each screen's data in one call where possible.
-- **Sync:** no real-time updates. Refresh when the app opens and on pull-to-refresh.
+- **Sync:** no real-time updates. Refresh when the app opens, when it comes back to the foreground, on pull-to-refresh, and when switching tabs (at most every 30 seconds).
 - **Accessibility:** use real buttons, links and labels. Text must meet 4.5:1 contrast. Never show a status by color alone; also put it in words, like "down $8".
 
 ## 6. Build phases
