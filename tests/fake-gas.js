@@ -4,7 +4,7 @@
 const crypto = require('node:crypto');
 const { loadScripts } = require('./helpers');
 
-const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'Auth.js', 'Api.js'];
+const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'Auth.js', 'DeviceAuth.js', 'Api.js'];
 
 class FakeRange {
   constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr, nc }); }
@@ -58,9 +58,9 @@ class FakeSpreadsheet {
 }
 
 /** Creates a backend with fresh, empty data. allowed: list of allowed emails. */
-function createBackend(allowed = ['adam@example.com', 'partner@example.com']) {
+function createBackend(allowed = ['adam@example.com', 'partner@example.com'], extraProps = {}) {
   const ss = new FakeSpreadsheet();
-  const props = { OAUTH_CLIENT_ID: 'test-client', ALLOWED_EMAILS: allowed.join(',') };
+  const props = Object.assign({ OAUTH_CLIENT_ID: 'test-client', ALLOWED_EMAILS: allowed.join(',') }, extraProps);
   const cache = new Map();
   const sandbox = {
     SpreadsheetApp: { openById: () => ss, create: () => ss, getActiveSpreadsheet: () => null },
@@ -103,7 +103,7 @@ function createBackend(allowed = ['adam@example.com', 'partner@example.com']) {
     const res = ctx.doPost({ postData: { contents: JSON.stringify({ token, action, payload }) } });
     return JSON.parse(res.text);
   }
-  return { call, ss, ctx };
+  return { call, ss, ctx, props, cache };
 }
 
 module.exports = { createBackend, BACKEND_FILES };

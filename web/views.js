@@ -621,7 +621,8 @@
       <div class="card empty"><strong>Coming later</strong><span class="muted">Gift ideas arrive in a later update.</span></div>
       <h2 class="section-label">Account</h2>
       <div class="card"><span>Signed in as <strong>${esc(me.name || '')}</strong> (${esc(me.email || '')})</span>
-        <button class="link-button" type="button" data-action="signout">Sign out</button></div>`;
+        <span class="muted small">${Auth.mode === 'device' ? 'This phone is set up with a setup link.' : 'Signed in with Google.'}</span>
+        <button class="link-button" type="button" data-action="signout">${esc(Auth.signOutLabel)}</button></div>`;
     return { html };
   }
 

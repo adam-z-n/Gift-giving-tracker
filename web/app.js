@@ -75,7 +75,7 @@
     loading = Store.load()
       .then((st) => { loadedAt = Date.now(); return st; })
       .catch((e) => {
-        if (e.code === 'expired' || e.code === 'signed_out') { Auth.signOut(); return; }
+        if (e.code === 'expired' || e.code === 'signed_out' || e.code === 'not_allowed') { Auth.rejected(e.message); return; }
         if (!quiet || !Store.state.loaded) showLoadError(e);
         else UI.toast(`Couldn’t refresh: ${e.message}`);
       })
@@ -138,7 +138,7 @@
   function showSignin(message) {
     appEl.hidden = true;
     signinEl.hidden = false;
-    signinMsg.textContent = message || '';
+    if (message !== undefined) signinMsg.textContent = message || '';
   }
 
   function onAuthChange() {
@@ -168,8 +168,17 @@
     if (!isForm(route())) refresh(true);
   });
 
+  // A phone setup link (#setup/<code>): take the code out of the address bar right away.
+  let setupCode = null;
+  const m = location.hash.match(/^#setup\/([A-Za-z0-9_-]+)/);
+  if (m) { setupCode = m[1]; history.replaceState(null, '', `${location.pathname}${location.search}#buy`); }
+
   checkVersion();
   Auth.init($('#signin-button'), onAuthChange)
-    .then(() => { onAuthChange(); if (!Auth.currentToken()) Auth.trySilent(); })
+    .then(() => {
+      if (setupCode && Auth.handleSetupLink(setupCode) === 'already') UI.toast('This phone is already set up.');
+      onAuthChange();
+      if (!Auth.currentToken()) Auth.trySilent();
+    })
     .catch((e) => showSignin(e.message));
 })();

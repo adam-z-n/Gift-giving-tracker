@@ -77,11 +77,41 @@ clasp push
 These two values are public by design. The secret keys for later phases (SerpApi, Claude) go only in Script Properties, never in this repo.
 
 ### 7. Put it on your iPhones
-1. On each iPhone, open the site address in **Safari** and tap **Sign in with Google**.
-2. You should land on **Buy now** with a green **Connected** card.
-3. Tap **Share → Add to Home Screen**. Open Gift List from the home screen and sign in once more there (the home-screen app keeps its own sign-in).
+Set up each phone with a setup link: see **Phone setup links** below.
+(If `AUTH_MODE` in `web/config.js` is `'google'`, instead open the site in Safari, tap **Sign in with Google**, add it to the Home Screen, and sign in once more from there.)
 
 ---
+
+## Phone setup links (how sign-in works now)
+
+Phones don't sign in with Google. Each phone is **set up once** with a private, one-time setup link and then stays connected. Google sign-in is still built in, so switching back is a one-line change (see below).
+
+### Make setup links
+1. In Apps Script, open **Project Settings → Script Properties** and add `APP_URL` = `https://adam-z-n.github.io/Gift-giving-tracker/`. You only need to do this once.
+2. In the editor, choose **makeSetupLinks** in the function menu at the top and click **Run**.
+3. The log shows one link per email in `ALLOWED_EMAILS`. **Each link works once and expires in 7 days.** Send your wife hers privately, for example by text. Treat it like a password.
+
+### Set up a phone
+1. Make sure Gift List is on the Home Screen (open the site in Safari, then **Share → Add to Home Screen**).
+2. Open the setup link. Safari shows a **Copy code** button: tap it.
+3. Open **Gift List from the Home Screen**, tap **Paste**, then **Set up this phone**.
+
+The Home Screen app keeps its own storage, separate from Safari, so the code has to be pasted there. If you'd rather use Gift List in Safari, tap **Use Gift List here in the browser instead** on the link page.
+
+A phone stays set up until you tap **Disconnect this phone** (on the Ideas tab), delete the Home Screen app, or lock it out as described below. Setting it up again needs a new link.
+
+### Lock a phone out (lost phone, or starting over)
+- Open the **Devices** tab in the Gift List data sheet. Find the phone by its email and label, then set **revoked** to `TRUE` or delete the row.
+- Or remove that email from `ALLOWED_EMAILS` to lock out all of that person's phones.
+- Either way takes effect within 5 minutes.
+
+The sheet only ever holds scrambled fingerprints (hashes) of codes and device keys, never the codes or keys themselves. Seeing the sheet isn't enough to get in.
+
+### Switching back to Google sign-in
+1. On GitHub, edit [`web/config.js`](web/config.js) and change `AUTH_MODE: 'device'` to `AUTH_MODE: 'google'`. Commit to `main`.
+2. That's it: the backend accepts both by default. Keep the Google sign-in client from step 2 of setup in place so this keeps working.
+
+Optional: the `AUTH_MODE` **Script Property** controls what the backend accepts: `both` (the default when it isn't set), `device` or `google`. Setting it to `device` turns Google sign-in off completely; `google` turns setup links off.
 
 ## Troubleshooting
 
