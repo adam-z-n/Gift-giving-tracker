@@ -62,9 +62,34 @@ function cleanDate_(d) {
 }
 
 function cleanItem_(i) {
-  return {
+  var out = {
     name: text_(i.name, 'Name', 120, true),
     url: url_(i.url),
     description: text_(i.description, 'Description', 1000, false)
+  };
+  if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
+  return out;
+}
+
+/** A money amount like 27.5 or '$1,027.50'. Returns a number rounded to cents, or '' when blank. */
+function money_(v, label) {
+  if (v === undefined || v === null || String(v).trim() === '') return '';
+  var n = Number(String(v).replace(/[$,\s]/g, ''));
+  if (!isFinite(n) || n < 0 || n > 1000000) throw new AppError('invalid', label + ' should be an amount like 27.50');
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * paid_by is an email (one of us) or a name typed in for someone else.
+ * purchased_at defaults to today (todayYmd).
+ */
+function cleanPurchase_(p, todayYmd) {
+  return {
+    paid_by: text_(p.paid_by, 'Who paid', 80, true),
+    price_paid: money_(p.price_paid, 'Price paid'),
+    store: text_(p.store, 'Store', 80, false),
+    going_to: text_(p.going_to, 'Going to', 80, false),
+    gift_from: text_(p.gift_from, 'Gift from', 80, false) || 'Both of us',
+    purchased_at: ymd_(p.purchased_at, 'Date bought', false) || todayYmd
   };
 }
