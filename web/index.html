@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Gift List</title>
+  <!-- Replaced with the commit id on each deploy, so phones pick up new versions. -->
+  <meta name="app-version" content="__V__">
   <meta name="theme-color" content="#FBF8F3">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,8 +16,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800&family=Nunito+Sans:wght@400;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css">
-  <script src="config.js"></script>
+  <link rel="stylesheet" href="styles.css?v=__V__">
+  <script src="config.js?v=__V__"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -31,7 +33,10 @@
 
   <!-- The app, shown once signed in -->
   <div id="app" class="app" hidden>
+    <div id="pull" class="pull" hidden aria-hidden="true"></div>
     <main id="view" class="view" tabindex="-1"></main>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <nav class="tabs" aria-label="Main">
       <a href="#buy" data-tab="buy">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
@@ -48,8 +53,12 @@
     </nav>
   </div>
 
-  <script src="auth.js"></script>
-  <script src="api.js"></script>
-  <script src="app.js"></script>
+  <script src="dates.js?v=__V__"></script>
+  <script src="auth.js?v=__V__"></script>
+  <script src="api.js?v=__V__"></script>
+  <script src="ui.js?v=__V__"></script>
+  <script src="store.js?v=__V__"></script>
+  <script src="views.js?v=__V__"></script>
+  <script src="app.js?v=__V__"></script>
 </body>
 </html>

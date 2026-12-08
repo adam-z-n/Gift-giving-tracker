@@ -29,20 +29,24 @@ This file is the project brief. Read it fully before planning or writing code. W
 - **Decided:** this approach (confirmed before Phase 1). The fallback, if Google sign-in won't work inside the iPhone home-screen app, is serving the front end from Apps Script `HtmlService`.
 - As built in Phase 1: the token is checked against Google's `tokeninfo` endpoint, and a passing check is cached for up to 5 minutes (`apps-script/Auth.js`). The front end keeps the ID token in `localStorage` and asks Google for a fresh one silently when it expires (`web/auth.js`).
 
-### Repo layout (proposed)
+### Repo layout
 ```
-/web            static front end (GitHub Pages)
-/apps-script    Apps Script source (clasp project)
-/docs           notes, the sheet schema, setup steps
+/web            static front end (GitHub Pages): app.js (routing), views.js (screens), store.js (data + saving), dates.js, ui.js, api.js, auth.js
+/apps-script    backend source: Api (entry), Actions, Access (sharing rules), Validate, Db, Schema, Setup, Auth
+/deploy/Code.gs the backend as one file, for pasting into Apps Script. Rebuild with `node tools/bundle.js`
+/tests          node --test; tests/fake-gas.js runs the real backend against an in-memory sheet
+/tools          bundle.js, dev-server.js (local app + fake backend)
 CLAUDE.md
-README.md       setup: create the sheet, Script Properties, OAuth client, deploy
+README.md       setup and update steps, written for a non-developer
 ```
+- Adam installs backend updates by pasting `deploy/Code.gs` and making a new deployment version. Say so in any PR that changes `apps-script/`.
+- Schema changes: edit `Schema.js` and bump `SCHEMA_VERSION` in `Db.js`. Missing tabs and columns are then added automatically on the next request.
 
 ---
 
 ## 2. Product decisions already made
 
-- **Users:** two people. Each person and each list is either **Shared** (both can see and edit it) or **Only me** (the creator only).
+- **Users:** two people. Each person and each list is either **Shared** (both can see and edit it) or **Only me** (the creator only). Decided in Phase 2: a list for an "Only me" person is always "Only me"; anyone who can see something can edit or delete it, but only its owner can change its sharing; deleting a list or person asks first and deletes what's inside, and deleting an item offers Undo; names shown are Google first names.
 - **People (profiles):** a name, any number of **dates** (each yearly, like a birthday, or one-time, like a graduation), likes, sizes, things they already have, and things to avoid. A profile can be shared or not.
 - **Lists:** a list is either **for a person** or **not tied to anyone** (ad hoc, like "Teacher gifts"). A list can have one date, or none. When you create a list for a person, the app offers that person's dates. Picking "a different date" also saves it to their profile.
 - **Items:** a name, a description, a link, an optional target price, who added it, and the stores being watched. **No product photos for now.**
@@ -109,4 +113,5 @@ Build and demo one phase at a time. Each phase should be usable on its own.
 - Plan before coding each phase. Then build in small commits with clear messages.
 - Never commit secrets. Add a `.gitignore` for `.clasp.json` credentials and local env files.
 - Ask before adding a framework, a paid service, or anything that needs a credit card.
+- Before opening a PR, run the tests and walk through the changed screens in a browser against `tools/dev-server.js`, at iPhone size (390×844).
 - Keep setup steps in the README current, written so a non-developer could follow them.

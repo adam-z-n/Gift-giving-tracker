@@ -1,5 +1,6 @@
 /**
- * Sheet tabs and their columns. setup() creates any tab or column that is missing.
+ * Sheet tabs and their columns. Missing tabs and columns are added automatically
+ * the first time they're used (and by setup()). Columns are never removed.
  * Every tab except Settings also gets the common columns below.
  */
 var COMMON_COLUMNS = ['id', 'created_at', 'updated_at', 'created_by'];
@@ -7,13 +8,18 @@ var COMMON_COLUMNS = ['id', 'created_at', 'updated_at', 'created_by'];
 var SCHEMA = {
   People: ['name', 'likes', 'sizes', 'has', 'avoid', 'visibility', 'owner_email'],
   Dates: ['person_id', 'label', 'date', 'repeats'],
-  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived'],
+  // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
+  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
   Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by'],
   Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked'],
   PriceHistory: ['source_id', 'price', 'checked_at'],
   Purchases: ['item_id', 'paid_by', 'price_paid', 'store', 'going_to', 'gift_from', 'purchased_at'],
+  Users: ['email', 'name'],
   Settings: ['key', 'value']
 };
+
+/** Columns holding calendar dates (YYYY-MM-DD), which Sheets would otherwise turn into date cells. */
+var DATE_COLUMNS = ['date'];
 
 /** Full header row for a tab, in order. */
 function headersFor(tabName) {

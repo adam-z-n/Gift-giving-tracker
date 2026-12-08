@@ -1,0 +1,197 @@
+/**
+ * What the app can ask the server to do. Each action gets (payload, user) where user
+ * is { email, name }, and returns plain data. Sharing is checked on every call.
+ */
+
+function loadAll_() {
+  return {
+    People: readAll_('People'),
+    Dates: readAll_('Dates'),
+    Lists: readAll_('Lists'),
+    Items: readAll_('Items')
+  };
+}
+
+function notFound_(what) { return new AppError('not_found', 'That ' + what + ' no longer exists, or isn’t shared with you.'); }
+
+function findVisiblePerson_(db, id, email) {
+  var p = db.People.filter(function (r) { return r.id === id; })[0];
+  if (!canSeePerson_(p, email)) throw notFound_('person');
+  return p;
+}
+
+function findVisibleList_(db, id, email) {
+  var l = db.Lists.filter(function (r) { return r.id === id && !r.archived; })[0];
+  if (!canSeeList_(l, indexById_(db.People), email)) throw notFound_('list');
+  return l;
+}
+
+/** Remembers each user's display name (their Google first name). */
+function recordUser_(user) {
+  var rows = readAll_('Users');
+  var mine = rows.filter(function (r) { return r.email === user.email; })[0];
+  if (!mine) {
+    insert_('Users', { email: user.email, name: user.name }, user.email);
+    rows.push({ email: user.email, name: user.name });
+  } else if (user.name && mine.name !== user.name) {
+    update_('Users', mine.id, { name: user.name });
+    mine.name = user.name;
+  }
+  return rows.map(function (r) { return { email: r.email, name: r.name }; });
+}
+
+var DATA_ACTIONS = {
+  /** Everything the signed-in user can see, in one call. */
+  bootstrap: function (payload, user) {
+    var users = recordUser_(user);
+    var v = visibleData_(loadAll_(), user.email);
+    return {
+      me: { email: user.email, name: user.name },
+      users: users,
+      people: v.people.map(clean_),
+      dates: v.dates.map(clean_),
+      lists: v.lists.map(clean_),
+      items: v.items.map(clean_),
+      serverTime: new Date().toISOString()
+    };
+  },
+
+  savePerson: function (p, user) {
+    var fields = cleanPerson_(p);
+    var db = loadAll_();
+    var existing = p.id ? db.People.filter(function (r) { return r.id === p.id; })[0] : null;
+    if (!existing) {
+      fields.owner_email = user.email;
+      return { person: clean_(insert_('People', Object.assign({ id: p.id }, fields), user.email)) };
+    }
+    if (!canSeePerson_(existing, user.email)) throw notFound_('person');
+    if (fields.visibility !== existing.visibility && existing.owner_email !== user.email) {
+      throw new AppError('forbidden', 'Only the person who added ' + existing.name + ' can change their sharing.');
+    }
+    var saved = update_('People', existing.id, fields);
+    if (fields.visibility === 'private') {
+      // Lists for an "Only me" person become "Only me" too, owned by the person's owner.
+      db.Lists.filter(function (l) { return l.person_id === existing.id; }).forEach(function (l) {
+        if (l.visibility !== 'private' || l.owner_email !== existing.owner_email) {
+          update_('Lists', l.id, { visibility: 'private', owner_email: existing.owner_email });
+        }
+      });
+    }
+    return { person: clean_(saved) };
+  },
+
+  deletePerson: function (p, user) {
+    var db = loadAll_();
+    var person = findVisiblePerson_(db, p.id, user.email);
+    var listIds = db.Lists.filter(function (l) { return l.person_id === person.id; }).map(function (l) { return l.id; });
+    removeIds_('Items', db.Items.filter(function (i) { return listIds.indexOf(i.list_id) !== -1; }).map(function (i) { return i.id; }));
+    removeIds_('Lists', listIds);
+    removeIds_('Dates', db.Dates.filter(function (d) { return d.person_id === person.id; }).map(function (d) { return d.id; }));
+    removeIds_('People', [person.id]);
+    return { deleted: person.id };
+  },
+
+  saveDate: function (d, user) {
+    var fields = cleanDate_(d);
+    var db = loadAll_();
+    var existing = d.id ? db.Dates.filter(function (r) { return r.id === d.id; })[0] : null;
+    var personId = existing ? existing.person_id : d.person_id;
+    findVisiblePerson_(db, personId, user.email);
+    if (!existing) {
+      return { date: clean_(insert_('Dates', Object.assign({ id: d.id, person_id: personId }, fields), user.email)) };
+    }
+    return { date: clean_(update_('Dates', existing.id, fields)) };
+  },
+
+  deleteDate: function (d, user) {
+    var db = loadAll_();
+    var date = db.Dates.filter(function (r) { return r.id === d.id; })[0];
+    if (!date) throw notFound_('date');
+    findVisiblePerson_(db, date.person_id, user.email);
+    // Lists that used this date keep no date rather than pointing at nothing.
+    db.Lists.filter(function (l) { return l.date_id === date.id; }).forEach(function (l) {
+      update_('Lists', l.id, { date_id: '', date: '', date_label: '' });
+    });
+    removeIds_('Dates', [date.id]);
+    return { deleted: date.id };
+  },
+
+  /**
+   * Payload: { id?, name, person_id, visibility, date_id?, date?, date_label?, new_date? }
+   * new_date { label, date, repeats } is saved to the person's profile and linked to the list.
+   */
+  saveList: function (l, user) {
+    var name = text_(l.name, 'List name', 80, true);
+    var db = loadAll_();
+    var existing = l.id ? db.Lists.filter(function (r) { return r.id === l.id && !r.archived; })[0] : null;
+    if (existing && !canSeeList_(existing, indexById_(db.People), user.email)) throw notFound_('list');
+
+    var personId = l.person_id ? String(l.person_id) : '';
+    var person = personId ? findVisiblePerson_(db, personId, user.email) : null;
+
+    var sharing = effectiveListSharing_(l.visibility, person, user.email);
+    if (existing) {
+      if (sharing.visibility !== existing.visibility && existing.owner_email !== user.email && !(person && !isShared_(person))) {
+        throw new AppError('forbidden', 'Only the person who made this list can change its sharing.');
+      }
+      if (!(person && !isShared_(person))) sharing.owner_email = existing.owner_email;
+    }
+
+    var fields = { name: name, person_id: personId, visibility: sharing.visibility, owner_email: sharing.owner_email,
+      date_id: '', date: '', date_label: '', archived: false };
+
+    if (l.new_date && person) {
+      var nd = cleanDate_(l.new_date);
+      var created = insert_('Dates', Object.assign({ person_id: person.id }, nd), user.email);
+      fields.date_id = created.id;
+      fields.date_label = nd.label;
+    } else if (l.date_id && person) {
+      var linked = db.Dates.filter(function (d) { return d.id === l.date_id && d.person_id === person.id; })[0];
+      if (!linked) throw new AppError('invalid', 'That date isn’t on ' + person.name + '’s profile.');
+      fields.date_id = linked.id;
+      fields.date_label = linked.label;
+    } else if (l.date) {
+      fields.date = ymd_(l.date, 'Date', true);
+      fields.date_label = text_(l.date_label, 'Date name', 60, false);
+    }
+
+    var saved = existing
+      ? update_('Lists', existing.id, fields)
+      : insert_('Lists', Object.assign({ id: l.id }, fields), user.email);
+    var dates = fields.date_id ? readAll_('Dates').filter(function (d) { return d.id === fields.date_id; }).map(clean_) : [];
+    return { list: clean_(saved), dates: dates };
+  },
+
+  deleteList: function (l, user) {
+    var db = loadAll_();
+    var list = findVisibleList_(db, l.id, user.email);
+    removeIds_('Items', db.Items.filter(function (i) { return i.list_id === list.id; }).map(function (i) { return i.id; }));
+    removeIds_('Lists', [list.id]);
+    return { deleted: list.id };
+  },
+
+  saveItem: function (i, user) {
+    var fields = cleanItem_(i);
+    var db = loadAll_();
+    var existing = i.id ? db.Items.filter(function (r) { return r.id === i.id; })[0] : null;
+    var listId = i.list_id || (existing && existing.list_id);
+    findVisibleList_(db, listId, user.email);
+    if (existing) {
+      findVisibleList_(db, existing.list_id, user.email);
+      fields.list_id = listId;
+      return { item: clean_(update_('Items', existing.id, fields)) };
+    }
+    return { item: clean_(insert_('Items', Object.assign({
+      id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
+    }, fields), user.email)) };
+  },
+
+  deleteItem: function (i, user) {
+    var db = loadAll_();
+    var item = db.Items.filter(function (r) { return r.id === i.id; })[0];
+    if (!item) return { deleted: i.id };
+    findVisibleList_(db, item.list_id, user.email);
+    removeIds_('Items', [item.id]);
+    return { deleted: item.id };
+  }
+};

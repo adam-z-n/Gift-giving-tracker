@@ -1,0 +1,185 @@
+// Holds everything the signed-in user can see, and saves changes.
+// Changes appear on screen at once and save in the background; if a save fails,
+// the user is told and the data is reloaded from the server.
+(function () {
+  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [] };
+  const listeners = new Set();
+  let pending = 0;
+  const noop = () => {};
+
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+    : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+      (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+
+  function emit() { listeners.forEach((fn) => fn(state)); }
+  function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+  async function load() {
+    const d = await Api.call('bootstrap');
+    Object.assign(state, d, { loaded: true });
+    emit();
+    return state;
+  }
+
+  function upsert(kind, row) {
+    const arr = state[kind];
+    const i = arr.findIndex((r) => r.id === row.id);
+    if (i === -1) arr.push(row); else arr[i] = Object.assign({}, arr[i], row);
+  }
+  function drop(kind, pred) { state[kind] = state[kind].filter((r) => !pred(r)); }
+
+  /** Runs a server call after a local change. On failure: tell the user, reload, and rethrow. */
+  async function commit(action, payload, afterSuccess) {
+    pending++; emit();
+    try {
+      const data = await Api.call(action, payload);
+      if (afterSuccess) afterSuccess(data);
+      return data;
+    } catch (e) {
+      UI.toast(`Couldn’t save: ${e.message}`);
+      load().catch(noop);
+      throw e;
+    } finally {
+      pending--; emit();
+    }
+  }
+
+  // ----- lookups -----
+  const byId = (kind, id) => state[kind].find((r) => r.id === id) || null;
+  const person = (id) => byId('people', id);
+  const list = (id) => byId('lists', id);
+  const item = (id) => byId('items', id);
+  const date = (id) => byId('dates', id);
+  const datesFor = (personId) => state.dates.filter((d) => d.person_id === personId);
+  const listsFor = (personId) => state.lists.filter((l) => l.person_id === personId);
+  const itemsIn = (listId) => state.items.filter((i) => i.list_id === listId);
+  const isMine = (row) => !!row && !!state.me && row.owner_email === state.me.email;
+
+  function nameOf(email) {
+    if (!email) return '';
+    const u = state.users.find((x) => x.email === email);
+    return (u && u.name) || email.split('@')[0];
+  }
+
+  /** A date's next occurrence: { ymd, days, label } or null. */
+  function occurrence(ymd, repeats, labelText) {
+    const t = Dates.today();
+    const next = Dates.nextOccurrence(ymd, repeats, t);
+    if (!next) return null;
+    return { ymd: next, days: Dates.daysBetween(t, next), label: labelText || '', repeats };
+  }
+
+  /** The date a list is for: its linked profile date, or its own date. */
+  function listDate(l) {
+    if (l.date_id) {
+      const d = date(l.date_id);
+      return d ? occurrence(d.date, d.repeats, d.label) : null;
+    }
+    return l.date ? occurrence(l.date, 'once', l.date_label) : null;
+  }
+
+  /** A person's soonest upcoming date. */
+  function personNextDate(personId) {
+    return datesFor(personId)
+      .map((d) => occurrence(d.date, d.repeats, d.label))
+      .filter((o) => o && o.days >= 0)
+      .sort((a, b) => a.days - b.days)[0] || null;
+  }
+
+  // ----- changes -----
+  async function savePerson(fields) {
+    const isNew = !fields.id;
+    const row = Object.assign({}, fields, { id: fields.id || uuid() });
+    if (isNew) Object.assign(row, { owner_email: state.me.email, created_by: state.me.email });
+    const before = person(row.id);
+    upsert('people', row);
+    const goingPrivate = before && before.visibility !== 'private' && row.visibility === 'private';
+    if (goingPrivate) listsFor(row.id).forEach((l) => Object.assign(l, { visibility: 'private', owner_email: before.owner_email }));
+    emit();
+    commit('savePerson', row, (d) => { upsert('people', d.person); emit(); if (goingPrivate) load().catch(noop); }).catch(noop);
+    return row;
+  }
+
+  async function deletePerson(id) {
+    const listIds = listsFor(id).map((l) => l.id);
+    drop('items', (i) => listIds.includes(i.list_id));
+    drop('lists', (l) => l.person_id === id);
+    drop('dates', (d) => d.person_id === id);
+    drop('people', (p) => p.id === id);
+    emit();
+    return commit('deletePerson', { id });
+  }
+
+  async function saveDate(fields) {
+    const row = Object.assign({}, fields, { id: fields.id || uuid() });
+    upsert('dates', row); emit();
+    commit('saveDate', row, (d) => { upsert('dates', d.date); emit(); }).catch(noop);
+    return row;
+  }
+
+  async function deleteDate(id) {
+    state.lists.filter((l) => l.date_id === id).forEach((l) => Object.assign(l, { date_id: '', date: '', date_label: '' }));
+    drop('dates', (d) => d.id === id);
+    emit();
+    return commit('deleteDate', { id });
+  }
+
+  /** fields: { id?, name, person_id, visibility, date_id?, date?, date_label?, new_date? } */
+  async function saveList(fields) {
+    const isNew = !fields.id;
+    const row = Object.assign({ date_id: '', date: '', date_label: '' }, fields, { id: fields.id || uuid() });
+    const p = row.person_id ? person(row.person_id) : null;
+    if (p && p.visibility === 'private') row.visibility = 'private';
+    if (isNew) Object.assign(row, { owner_email: state.me.email, created_by: state.me.email });
+    if (row.new_date) {
+      // Show the new profile date right away; the server confirms its id.
+      const tempDate = Object.assign({ id: uuid(), person_id: row.person_id }, row.new_date);
+      upsert('dates', tempDate);
+      row.date_id = tempDate.id;
+      row.date_label = tempDate.label;
+      const payload = Object.assign({}, row, { date_id: '' });
+      delete row.new_date;
+      upsert('lists', row); emit();
+      commit('saveList', payload, (d) => {
+        drop('dates', (x) => x.id === tempDate.id);
+        d.dates.forEach((x) => upsert('dates', x));
+        upsert('lists', d.list); emit();
+      }).catch(noop);
+      return row;
+    }
+    upsert('lists', row); emit();
+    commit('saveList', row, (d) => { d.dates.forEach((x) => upsert('dates', x)); upsert('lists', d.list); emit(); }).catch(noop);
+    return row;
+  }
+
+  async function deleteList(id) {
+    drop('items', (i) => i.list_id === id);
+    drop('lists', (l) => l.id === id);
+    emit();
+    return commit('deleteList', { id });
+  }
+
+  async function saveItem(fields) {
+    const isNew = !fields.id;
+    const row = Object.assign({}, fields, { id: fields.id || uuid() });
+    if (isNew) Object.assign(row, { added_by: state.me.email, created_at: new Date().toISOString(), status: 'open' });
+    upsert('items', row); emit();
+    commit('saveItem', row, (d) => { upsert('items', d.item); emit(); }).catch(noop);
+    return row;
+  }
+
+  /** Deletes an item and returns an undo function that puts it back. */
+  async function deleteItem(id) {
+    const old = item(id);
+    drop('items', (i) => i.id === id); emit();
+    commit('deleteItem', { id }).catch(noop);
+    return () => saveItem(Object.assign({}, old));
+  }
+
+  window.Store = {
+    state, subscribe, load, uuid,
+    isSaving: () => pending > 0,
+    person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
+    savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem
+  };
+})();

@@ -1,0 +1,109 @@
+// An in-memory stand-in for the Google Apps Script services the backend uses,
+// so the real backend code can run under Node for tests and local development.
+// Sign-in is faked: the "token" is simply the email address (plus an optional "|Name").
+const crypto = require('node:crypto');
+const { loadScripts } = require('./helpers');
+
+const BACKEND_FILES = ['Schema.js', 'Setup.js', 'Db.js', 'Access.js', 'Validate.js', 'Actions.js', 'Auth.js', 'Api.js'];
+
+class FakeRange {
+  constructor(sheet, row, col, nr, nc) { Object.assign(this, { sheet, row, col, nr, nc }); }
+  getValues() {
+    const out = [];
+    for (let r = 0; r < this.nr; r++) {
+      const line = [];
+      for (let c = 0; c < this.nc; c++) {
+        const v = (this.sheet.data[this.row - 1 + r] || [])[this.col - 1 + c];
+        line.push(v === undefined ? '' : v);
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  setValues(values) {
+    values.forEach((line, r) => line.forEach((v, c) => {
+      const rr = this.row - 1 + r;
+      while (this.sheet.data.length <= rr) this.sheet.data.push([]);
+      // Like Sheets: a leading apostrophe means "store as text" and isn't kept.
+      this.sheet.data[rr][this.col - 1 + c] = typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v;
+    }));
+    return this;
+  }
+  setNumberFormat() { return this; }
+  setFontWeight() { return this; }
+}
+
+class FakeSheet {
+  constructor(name) { this.name = name; this.data = []; }
+  getName() { return this.name; }
+  getLastRow() { return this.data.length; }
+  getLastColumn() { return Math.max(0, ...this.data.map((r) => r.length)); }
+  getMaxRows() { return Math.max(1000, this.data.length); }
+  getRange(r, c, nr = 1, nc = 1) { return new FakeRange(this, r, c, nr, nc); }
+  getDataRange() { return new FakeRange(this, 1, 1, this.getLastRow(), this.getLastColumn()); }
+  appendRow(values) { this.data.push(values.map((v) => (typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v))); }
+  deleteRow(r) { this.data.splice(r - 1, 1); }
+  setFrozenRows() {}
+}
+
+class FakeSpreadsheet {
+  constructor() { this.sheets = []; }
+  getId() { return 'fake-sheet-id'; }
+  getName() { return 'Gift List data'; }
+  getUrl() { return 'https://docs.google.com/spreadsheets/d/fake'; }
+  getSheets() { return this.sheets; }
+  getSheetByName(n) { return this.sheets.find((s) => s.name === n) || null; }
+  insertSheet(n) { const s = new FakeSheet(n); this.sheets.push(s); return s; }
+  deleteSheet(s) { this.sheets = this.sheets.filter((x) => x !== s); }
+}
+
+/** Creates a backend with fresh, empty data. allowed: list of allowed emails. */
+function createBackend(allowed = ['adam@example.com', 'partner@example.com']) {
+  const ss = new FakeSpreadsheet();
+  const props = { OAUTH_CLIENT_ID: 'test-client', ALLOWED_EMAILS: allowed.join(',') };
+  const cache = new Map();
+  const sandbox = {
+    SpreadsheetApp: { openById: () => ss, create: () => ss, getActiveSpreadsheet: () => null },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    Session: { getScriptTimeZone: () => 'America/New_York' },
+    Logger: { log() {} },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      formatDate: (d) => d.toISOString().slice(0, 10),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      computeDigest: (_a, s) => Array.from(crypto.createHash('sha256').update(s).digest()),
+      base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64url'),
+    },
+    UrlFetchApp: {
+      // Fake tokeninfo: the token is "email" or "email|Name".
+      fetch(url) {
+        const token = decodeURIComponent(url.split('id_token=')[1]);
+        let [email, name] = token.split('|');
+        if (token.split('.').length === 3) { // a fake JWT from the browser tests
+          const c = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+          email = c.email; name = c.given_name;
+        }
+        const claims = { aud: 'test-client', iss: 'accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 3600),
+          email, email_verified: 'true', given_name: name || email.split('@')[0] };
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify(claims) };
+      },
+    },
+    ContentService: {
+      MimeType: { JSON: 'json' },
+      createTextOutput: (text) => ({ setMimeType() { return this; }, text }),
+    },
+  };
+  const ctx = loadScripts(BACKEND_FILES, sandbox);
+  ctx.setup();
+
+  /** Calls an action the way the web app does. Returns the parsed { ok, data | error }. */
+  function call(token, action, payload = {}) {
+    const res = ctx.doPost({ postData: { contents: JSON.stringify({ token, action, payload }) } });
+    return JSON.parse(res.text);
+  }
+  return { call, ss, ctx };
+}
+
+module.exports = { createBackend, BACKEND_FILES };

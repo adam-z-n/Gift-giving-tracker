@@ -23,6 +23,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp the version, so phones pick up this deploy right away
+        run: |
+          V="${GITHUB_SHA::7}"
+          sed -i "s/__V__/$V/g" web/index.html
+          printf '{"v":"%s"}\n' "$V" > web/version.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

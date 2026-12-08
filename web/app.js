@@ -1,85 +1,131 @@
-// App shell: sign-in gate, the three tabs, and a backend connection check.
-// Each tab's real screens arrive in later phases; for now they show what's coming.
+// App shell: sign-in gate, routing between screens, refreshing, and picking up new versions.
 (function () {
   const $ = (sel) => document.querySelector(sel);
   const signinEl = $('#signin');
   const appEl = $('#app');
   const viewEl = $('#view');
   const signinMsg = $('#signin-message');
+  const statusEl = $('#status');
 
-  const TABS = ['buy', 'lists', 'ideas'];
-  let connection = { state: 'checking', detail: '' };
-
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // ---------- routing ----------
+  // #buy  #lists  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
+  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id/edit
+  function route() {
+    const raw = location.hash.replace(/^#/, '') || 'buy';
+    const [path, qs] = raw.split('?');
+    const query = Object.fromEntries(new URLSearchParams(qs || ''));
+    const [kind, id, sub] = path.split('/');
+    return { kind, id: id === 'new' ? null : id, isNew: id === 'new', sub, query, key: raw };
   }
 
-  function currentTab() {
-    const t = location.hash.replace('#', '');
-    return TABS.includes(t) ? t : 'buy';
-  }
+  function tabFor(kind) { return ['buy', 'ideas'].includes(kind) ? kind : 'lists'; }
 
-  function connectionCard() {
-    if (connection.state === 'ok') {
-      return `<div class="card good" role="status"><strong>Connected</strong><span>${esc(connection.detail)}</span></div>`;
+  // Forms aren't redrawn when data changes in the background, so typing isn't lost.
+  const FORMS = new Set(['person/new', 'person/edit', 'date/new', 'date/edit', 'list/new', 'list/edit', 'item/new', 'item/edit']);
+  function isForm(r) { return FORMS.has(`${r.kind}/${r.isNew ? 'new' : r.sub}`); }
+
+  function viewFor(r) {
+    const V = Views;
+    switch (r.kind) {
+      case 'buy': return V.buyTab();
+      case 'ideas': return V.ideasTab();
+      case 'person': return r.isNew || r.sub === 'edit' ? V.personForm(r.id, r.query) : V.personView(r.id);
+      case 'date': return V.dateForm(r.id, r.query);
+      case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
+      case 'item': return V.itemForm(r.id, r.query);
+      default: return V.listsTab();
     }
-    if (connection.state === 'error') {
-      return `<div class="card bad" role="alert"><strong>Not connected</strong><span>${esc(connection.detail)}</span>
-        <button class="link-button" data-action="retry">Try again</button>
-        <button class="link-button" data-action="signout">Sign in with a different account</button></div>`;
-    }
-    return `<div class="card" role="status"><strong>Checking the connection…</strong></div>`;
   }
 
-  const VIEWS = {
-    buy: () => `
-      <div class="view-header"><h1>Buy now</h1></div>
-      <p class="muted">Your shortlist from every list, with upcoming dates.</p>
-      ${connectionCard()}
-      <div class="card empty"><strong>Nothing here yet</strong>
-        <span class="muted">Items you mark “On Buy now” will show up here, grouped by occasion.</span></div>`,
-    lists: () => `
-      <div class="view-header"><h1>Lists</h1></div>
-      <p class="section-label">People</p>
-      <div class="card empty"><strong>No people yet</strong><span class="muted">Coming next: add people with their dates and what they like.</span></div>
-      <p class="section-label">All lists</p>
-      <div class="card empty"><strong>No lists yet</strong><span class="muted">Coming next: lists for a person, or for anything.</span></div>`,
-    ideas: () => `
-      <div class="view-header"><h1>Ideas</h1></div>
-      <p class="muted">Ask for gift ideas for a person, a list, or just to brainstorm.</p>
-      <div class="card empty"><strong>Coming later</strong><span class="muted">Gift ideas arrive in a later version.</span></div>
-      <p class="section-label">Account</p>
-      <div class="card"><span>Signed in as <strong>${esc(Auth.email() || '')}</strong></span>
-        <button class="link-button" data-action="signout">Sign out</button></div>`
-  };
-
+  let lastKey = null;
   function render() {
-    const tab = currentTab();
-    viewEl.innerHTML = VIEWS[tab]();
+    const r = route();
+    if (!Store.state.loaded) {
+      viewEl.innerHTML = '<div class="card" role="status"><strong>Loading your lists…</strong></div>';
+      return;
+    }
+    const v = viewFor(r);
+    const scroll = r.key === lastKey ? window.scrollY : 0;
+    viewEl.innerHTML = v.html;
+    if (v.bind) v.bind(viewEl, render);
+    if (r.key !== lastKey) { window.scrollTo(0, 0); viewEl.focus({ preventScroll: true }); }
+    else window.scrollTo(0, scroll);
+    lastKey = r.key;
+    const tab = tabFor(r.kind);
     document.querySelectorAll('.tabs a').forEach((a) => {
-      if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
+      if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
   }
 
-  async function checkConnection() {
-    connection = { state: 'checking', detail: '' };
-    render();
-    try {
-      const d = await Api.call('ping');
-      connection = { state: 'ok', detail: `Signed in as ${d.email}. Data: “${d.spreadsheet}”.` };
-    } catch (e) {
-      if (e.code === 'expired' || e.code === 'signed_out') { Auth.signOut(); return; }
-      connection = { state: 'error', detail: e.message };
-    }
-    render();
+  Store.subscribe(() => {
+    statusEl.textContent = Store.isSaving() ? 'Saving…' : '';
+    if (!isForm(route())) render();
+  });
+
+  // ---------- loading & refreshing ----------
+  let loading = null;
+  function refresh(quiet) {
+    if (loading) return loading;
+    loading = Store.load()
+      .catch((e) => {
+        if (e.code === 'expired' || e.code === 'signed_out') { Auth.signOut(); return; }
+        if (!quiet || !Store.state.loaded) showLoadError(e);
+        else UI.toast(`Couldn’t refresh: ${e.message}`);
+      })
+      .finally(() => { loading = null; });
+    return loading;
   }
 
+  function showLoadError(e) {
+    viewEl.innerHTML = `<div class="card bad" role="alert"><strong>Couldn’t load your lists</strong><span>${UI.esc(e.message)}</span>
+      <button class="link-button" type="button" data-action="retry">Try again</button>
+      <button class="link-button" type="button" data-action="signout">Sign in with a different account</button></div>`;
+  }
+
+  // Pull down from the top of the screen to refresh.
+  (function pullToRefresh() {
+    const ind = $('#pull');
+    let startY = null, dist = 0;
+    window.addEventListener('touchstart', (e) => {
+      startY = window.scrollY <= 0 && !appEl.hidden ? e.touches[0].clientY : null; dist = 0;
+    }, { passive: true });
+    window.addEventListener('touchmove', (e) => {
+      if (startY === null) return;
+      dist = Math.max(0, e.touches[0].clientY - startY);
+      ind.hidden = dist < 20;
+      ind.textContent = dist > 80 ? 'Release to refresh' : 'Pull to refresh';
+    }, { passive: true });
+    window.addEventListener('touchend', () => {
+      if (startY !== null && dist > 80) {
+        ind.textContent = 'Refreshing…';
+        refresh(true).finally(() => { ind.hidden = true; });
+      } else ind.hidden = true;
+      startY = null;
+    });
+  })();
+
+  // ---------- new versions ----------
+  // Each deploy stamps a version. If the server has a newer one, reload once with a fresh URL,
+  // which skips the browser's cached copy of the app.
+  async function checkVersion() {
+    const current = document.querySelector('meta[name=app-version]').content;
+    if (!current || current.startsWith('__')) return; // local development
+    try {
+      const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+      const { v } = await res.json();
+      if (v && v !== current && sessionStorage.getItem('giftlist.reloadedFor') !== v) {
+        sessionStorage.setItem('giftlist.reloadedFor', v);
+        location.replace(`${location.pathname}?v=${encodeURIComponent(v)}${location.hash}`);
+      }
+    } catch (e) { /* offline: try again next time */ }
+  }
+
+  // ---------- sign-in ----------
   function showApp() {
     signinEl.hidden = true;
     appEl.hidden = false;
     render();
-    checkConnection();
+    refresh(false);
   }
 
   function showSignin(message) {
@@ -90,23 +136,26 @@
 
   function onAuthChange() {
     if (Auth.currentToken()) showApp();
-    else showSignin();
+    else { Store.state.loaded = false; showSignin(); }
   }
 
-  viewEl.addEventListener('click', (e) => {
+  document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
-    if (btn.dataset.action === 'retry') checkConnection();
+    if (btn.dataset.action === 'retry') refresh(false);
     if (btn.dataset.action === 'signout') Auth.signOut();
   });
 
-  window.addEventListener('hashchange', () => { if (!appEl.hidden) { render(); viewEl.focus(); } });
+  window.addEventListener('hashchange', () => { if (!appEl.hidden) render(); });
 
-  // When the app comes back to the foreground, refresh an expired sign-in quietly.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !Auth.currentToken()) { onAuthChange(); Auth.trySilent(); }
+    if (document.visibilityState !== 'visible') return;
+    checkVersion();
+    if (!Auth.currentToken()) { onAuthChange(); Auth.trySilent(); return; }
+    if (!isForm(route())) refresh(true);
   });
 
+  checkVersion();
   Auth.init($('#signin-button'), onAuthChange)
     .then(() => { onAuthChange(); if (!Auth.currentToken()) Auth.trySilent(); })
     .catch((e) => showSignin(e.message));

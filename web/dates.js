@@ -1,0 +1,67 @@
+// Calendar-date helpers. Dates are 'YYYY-MM-DD' strings in local time, never Date objects,
+// so a birthday can't slip a day across time zones. Works in the browser (window.Dates)
+// and in Node for tests.
+(function (root) {
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function parse(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
+    return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
+  }
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function fmt(y, m, d) { return `${y}-${pad(m)}-${pad(d)}`; }
+
+  function today(now = new Date()) { return fmt(now.getFullYear(), now.getMonth() + 1, now.getDate()); }
+
+  function dayNumber(ymd) {
+    const p = parse(ymd);
+    return p ? Date.UTC(p.y, p.m - 1, p.d) / 86400000 : NaN;
+  }
+
+  function daysBetween(fromYmd, toYmd) { return dayNumber(toYmd) - dayNumber(fromYmd); }
+
+  function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+
+  /**
+   * The next time a date comes around, on or after todayYmd.
+   * Yearly dates roll to next year once passed (Feb 29 falls on Feb 28 in other years).
+   * One-time dates stay put, even when past.
+   */
+  function nextOccurrence(ymd, repeats, todayYmd) {
+    const p = parse(ymd);
+    if (!p) return null;
+    if (repeats !== 'yearly') return ymd;
+    const t = parse(todayYmd);
+    for (const y of [t.y, t.y + 1]) {
+      const d = p.m === 2 && p.d === 29 && !isLeap(y) ? 28 : p.d;
+      const candidate = fmt(y, p.m, d);
+      if (daysBetween(todayYmd, candidate) >= 0) return candidate;
+    }
+    return null;
+  }
+
+  /** 'Jan 18' for dates in the coming ~10 months or this year; otherwise with the year, like 'Jun 12, 2028'. */
+  function label(ymd, todayYmd) {
+    const p = parse(ymd);
+    if (!p) return '';
+    const t = parse(todayYmd);
+    const base = `${MONTHS[p.m - 1]} ${p.d}`;
+    if (!t || p.y === t.y) return base;
+    const days = daysBetween(todayYmd, ymd);
+    return days >= 0 && days <= 300 ? base : `${base}, ${p.y}`;
+  }
+
+  /** 'today', 'tomorrow', 'in 43 days', 'yesterday', '3 days ago'. */
+  function countdown(days) {
+    if (days === 0) return 'today';
+    if (days === 1) return 'tomorrow';
+    if (days > 1) return `in ${days} days`;
+    if (days === -1) return 'yesterday';
+    return `${-days} days ago`;
+  }
+
+  const api = { parse, today, daysBetween, nextOccurrence, label, countdown };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Dates = api;
+})(this);
