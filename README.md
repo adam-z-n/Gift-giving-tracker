@@ -95,6 +95,7 @@ Until the key is there, the app says price search isn't set up and saves items a
 - **Budget:** searches are counted per month in the **Settings** tab (`serpapi_calls:YYYY-MM`). The add-item screen shows how many are left. At 250 the app stops searching until the next month.
 - **Paid plan:** if you ever upgrade SerpApi, set the `SERPAPI_MONTHLY_LIMIT` Script Property to the new number.
 - **Links:** store offers open Google Shopping's page for that product, which links on to the store. A link you paste yourself is kept as the item's main link.
+- **Pasting a link** fills in the name and the search words for you. The app reads the product name from the link, then reads the store page's title once, for free (no searches used), to get the exact name. Some stores block that; then the name comes from the link's own words, so check it reads right. Offers from the link's store are marked **Your link** and ticked, and loosely related results are tucked behind **Show looser matches**.
 
 ## Phone setup links (how sign-in works now)
 
