@@ -137,6 +137,15 @@ Build and demo one phase at a time. Each phase should be usable on its own.
 5. **Price checks and alerts:** the weekly timed job, price history, the sparkline, and emails to everyone who can view the list.
 6. **Ideas:** the LLM call with person, list or brainstorm context, and saving ideas to a list.
 
+## 6a. Backlog (ideas, not yet planned)
+
+- **Phase 5, price checks and alerts:** a weekly job re-checks watched stores (1 search each) and tracked links (free), keeps price history, draws the 8-week sparkline, and emails everyone who can see the list when a price hits the target.
+- **Phase 6, Ideas:** see §2. To be planned next.
+- **Running lists:** old purchases could drop out of the Purchased group after their occasion passes.
+- **Speed:** a timed job could keep Apps Script warm so fresh loads are quicker.
+- **Holiday dates:** Hanukkah could use its real first night each year, not Dec 1.
+- **Sharing the app with another family:** a step-by-step tutorial and a clean copy of the app (a GitHub template with no data or keys) so someone else can set up their own, with their own sheet, keys and phones.
+
 ## 7. Working agreements
 
 - Plan before coding each phase. Then build in small commits with clear messages.
