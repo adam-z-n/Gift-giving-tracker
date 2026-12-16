@@ -463,9 +463,9 @@
       right: (i.status === 'bought' ? '' : starButton(i)) + tickButton(i) });
     const html = header(title, { meta: `${when} · ${l.visibility === 'shared' ? 'Shared' : 'Only me'}`,
       right: `<a class="hdr-link" href="#list/${esc(id)}/edit">Edit</a>` })
-      + section(`Ideas · ${ideas.length}`)
-      + band(ideas.map(itemRow), all.length ? 'Every idea has someone getting it.' : 'No ideas yet. Add the first one below.')
-      + (getting.length ? section(`Someone’s getting it · ${getting.length}`) + band(getting.map(itemRow)) : '')
+      // Empty groups keep just their title and a 0.
+      + section(`Ideas · ${ideas.length}`) + (ideas.length ? band(ideas.map(itemRow)) : '')
+      + section(`Someone’s getting it · ${getting.length}`) + (getting.length ? band(getting.map(itemRow)) : '')
       + (bought.length ? section(`Purchased · ${bought.length}`) + band(bought.map(itemRow)) : '')
       + `<a class="button wide sticky-bottom primary" href="#item/new?list=${esc(id)}">+ Add to ${esc(l.name)}</a>`;
     return { html, bind: bindRowActions };
