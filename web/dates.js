@@ -23,14 +23,50 @@
 
   function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
 
+  // ----- Jewish calendar (for Hanukkah and other holidays that move each year) -----
+  let hebrewFmt = null;
+  function hebrewDay(ymd) {
+    const p = parse(ymd);
+    try {
+      hebrewFmt = hebrewFmt || new Intl.DateTimeFormat('en-u-ca-hebrew', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+      const parts = hebrewFmt.formatToParts(new Date(Date.UTC(p.y, p.m - 1, p.d, 12)));
+      const get = (t) => (parts.find((x) => x.type === t) || {}).value;
+      return `${get('month')} ${get('day')}`;
+    } catch (e) { return null; }
+  }
+  function addDays(ymd, n) {
+    const d = new Date((dayNumber(ymd) + n) * 86400000);
+    return fmt(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+  const hebrewCache = new Map();
+  /** The next day on or after todayYmd with the same Jewish-calendar month and day as ymd. */
+  function nextHebrew(ymd, todayYmd) {
+    const key = `${ymd}|${todayYmd}`;
+    if (hebrewCache.has(key)) return hebrewCache.get(key);
+    const want = hebrewDay(ymd);
+    let found = null;
+    if (want) {
+      for (let i = 0; i < 400 && !found; i++) {
+        const day = addDays(todayYmd, i);
+        if (hebrewDay(day) === want) found = day;
+      }
+    }
+    // Without Jewish-calendar support, fall back to the same Gregorian day each year.
+    if (!found) found = nextOccurrence(ymd, 'yearly', todayYmd);
+    hebrewCache.set(key, found);
+    return found;
+  }
+
   /**
    * The next time a date comes around, on or after todayYmd.
    * Yearly dates roll to next year once passed (Feb 29 falls on Feb 28 in other years).
+   * 'hebrew' dates repeat on the same Jewish-calendar day (Hanukkah's first night moves each year).
    * One-time dates stay put, even when past.
    */
   function nextOccurrence(ymd, repeats, todayYmd) {
     const p = parse(ymd);
     if (!p) return null;
+    if (repeats === 'hebrew') return nextHebrew(ymd, todayYmd);
     if (repeats !== 'yearly') return ymd;
     const t = parse(todayYmd);
     for (const y of [t.y, t.y + 1]) {
@@ -61,7 +97,7 @@
     return `${-days} days ago`;
   }
 
-  const api = { parse, today, daysBetween, nextOccurrence, label, countdown };
+  const api = { parse, today, daysBetween, nextOccurrence, label, countdown, hebrewDay };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Dates = api;
 })(this);

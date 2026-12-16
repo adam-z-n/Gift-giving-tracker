@@ -64,6 +64,10 @@ function readAll_(tab) {
 
 /** Adds a row. Fills timestamps, and the id unless a valid one was given. Returns the stored object. */
 function insert_(tab, fields, email) {
+  try { return insertRow_(tab, fields, email); } finally { dropSnapshot_(); }
+}
+
+function insertRow_(tab, fields, email) {
   return withLock_(function () {
     var sheet = sheet_(tab);
     var headers = headers_(sheet);
@@ -79,6 +83,10 @@ function insert_(tab, fields, email) {
 
 /** Updates the named fields of the row with this id. Returns the updated object, or null. */
 function update_(tab, id, fields) {
+  try { return updateRow_(tab, id, fields); } finally { dropSnapshot_(); }
+}
+
+function updateRow_(tab, id, fields) {
   return withLock_(function () {
     var row = readAll_(tab).filter(function (r) { return r.id === id; })[0];
     if (!row) return null;
@@ -94,6 +102,10 @@ function update_(tab, id, fields) {
 
 /** Deletes every row whose id is in ids. */
 function removeIds_(tab, ids) {
+  try { return removeRows_(tab, ids); } finally { dropSnapshot_(); }
+}
+
+function removeRows_(tab, ids) {
   if (!ids.length) return 0;
   return withLock_(function () {
     var sheet = sheet_(tab);
@@ -136,4 +148,68 @@ function withLock_(fn) {
   lock.waitLock(20000);
   LOCK_DEPTH_++;
   try { return fn(); } finally { LOCK_DEPTH_--; lock.releaseLock(); }
+}
+
+// ---------- Snapshot: a copy of the sheet kept in the script cache ----------
+// Opening the app reads every tab, which is the slow part. A copy of the tabs is kept in the
+// cache (in pieces, since each cache value is limited to 100 KB) and is thrown away after any
+// write. keepWarm() rebuilds it every 10 minutes, which also picks up edits made by hand in the sheet.
+var SNAPSHOT_TABS_ = ['People', 'Dates', 'Lists', 'Items', 'Purchases', 'Sources', 'Links', 'Users', 'Settings'];
+var SNAPSHOT_SECONDS_ = 900;
+var SNAPSHOT_CHUNK_ = 30000;
+
+function snapshotGen_(cache) {
+  var gen = cache.get('snapgen');
+  if (!gen) { gen = String(Date.now()); cache.put('snapgen', gen, 21600); }
+  return gen;
+}
+
+/** Call after every change to the sheet, so the next read sees it. */
+function dropSnapshot_() {
+  try { CacheService.getScriptCache().put('snapgen', String(Date.now()) + Math.random(), 21600); } catch (e) { /* no cache: nothing to drop */ }
+}
+
+/** Every tab in SNAPSHOT_TABS_, from the cache when it's there, otherwise from the sheet. */
+function snapshot_() {
+  var cache = CacheService.getScriptCache();
+  var gen = snapshotGen_(cache);
+  var base = 'snap:' + gen + ':';
+  var n = cache.get(base + 'n');
+  if (n !== null) {
+    var text = '';
+    for (var i = 0; i < Number(n); i++) {
+      var piece = cache.get(base + i);
+      if (piece === null) { text = null; break; }
+      text += piece;
+    }
+    if (text !== null) { try { return JSON.parse(text); } catch (e) { /* rebuild below */ } }
+  }
+  var db = {};
+  SNAPSHOT_TABS_.forEach(function (t) { db[t] = readAll_(t); });
+  var json = JSON.stringify(db);
+  var count = Math.ceil(json.length / SNAPSHOT_CHUNK_);
+  if (count <= 50) {
+    for (var c = 0; c < count; c++) cache.put(base + c, json.slice(c * SNAPSHOT_CHUNK_, (c + 1) * SNAPSHOT_CHUNK_), SNAPSHOT_SECONDS_);
+    cache.put(base + 'n', String(count), SNAPSHOT_SECONDS_);
+  }
+  return db;
+}
+
+/** Run by a timer every 10 minutes (see installKeepWarm): keeps the script loaded and the snapshot fresh. */
+function keepWarm() {
+  dropSnapshot_();
+  snapshot_();
+}
+
+/**
+ * Run this once from the Apps Script editor (choose installKeepWarm, then Run) and allow access.
+ * It sets up the 10-minute keepWarm timer. Running it again replaces the timer, never doubles it.
+ */
+function installKeepWarm() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'keepWarm') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('keepWarm').timeBased().everyMinutes(10).create();
+  keepWarm();
+  console.log('Done: keepWarm runs every 10 minutes.');
 }

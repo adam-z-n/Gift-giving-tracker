@@ -35,12 +35,16 @@ function settingSet_(key, value) {
     var sheet = sheet_('Settings');
     if (row) sheet.getRange(row._row, 2, 1, 1).setValues([[value]]);
     else sheet.appendRow([key, value]);
+    dropSnapshot_();
   });
 }
 
 /** { configured, used, limit } for this month. */
-function serpUsage_() {
-  return { configured: !!serpKey_(), used: Number(settingGet_(serpMonthKey_())) || 0, limit: serpLimit_() };
+/** settingsRows: the Settings tab if already read (from the snapshot), to save a read. */
+function serpUsage_(settingsRows) {
+  var row = settingsRows ? settingsRows.filter(function (r) { return r.key === serpMonthKey_(); })[0] : null;
+  var used = settingsRows ? (row ? row.value : '') : settingGet_(serpMonthKey_());
+  return { configured: !!serpKey_(), used: Number(used) || 0, limit: serpLimit_() };
 }
 
 function countSerpCall_() {

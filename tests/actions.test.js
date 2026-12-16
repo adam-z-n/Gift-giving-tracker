@@ -227,3 +227,19 @@ test('a running list can follow all of its person\'s dates', () => {
   const loose = ok(call(A, 'saveList', { name: 'Loose', date_id: 'all', visibility: 'shared' })).list;
   assert.strictEqual(loose.date_id, '');
 });
+
+test('opening the app reads a cached copy of the sheet, refreshed after every change and by keepWarm', () => {
+  const b = createBackend();
+  ok(b.call(B, 'bootstrap'));
+  const r1 = ok(b.call(A, 'bootstrap'));
+  assert.strictEqual(r1.lists.length, 0);
+  ok(b.call(A, 'saveList', { name: 'Christmas', visibility: 'shared' }));
+  assert.strictEqual(ok(b.call(B, 'bootstrap')).lists.length, 1); // a change shows at once
+  // An edit made by hand in the sheet shows after keepWarm runs.
+  const sheet = b.ss.getSheetByName('Lists');
+  const col = sheet.data[0].indexOf('name');
+  sheet.data[1][col] = 'Holidays';
+  assert.strictEqual(ok(b.call(A, 'bootstrap')).lists[0].name, 'Christmas');
+  b.ctx.keepWarm();
+  assert.strictEqual(ok(b.call(A, 'bootstrap')).lists[0].name, 'Holidays');
+});

@@ -208,7 +208,7 @@
     const html = header(esc(p.name), { meta, right: `<a class="hdr-link" href="#person/${esc(id)}/edit">Edit</a>` })
       + section('Dates', `<a href="#date/new?person=${esc(id)}">+ Add date</a>`)
       + band(dates.map(({ d, o }) => row({ href: `#date/${d.id}/edit`, title: esc(d.label),
-        sub: (d.repeats === 'yearly' ? 'Every year' : 'One time') + (o ? ` · ${esc(Dates.countdown(Dates.daysBetween(today, o)))}` : ''),
+        sub: ({ yearly: 'Every year', hebrew: 'Every year, Jewish calendar' }[d.repeats] || 'One time') + (o ? ` · ${esc(Dates.countdown(Dates.daysBetween(today, o)))}` : ''),
         right: `<span class="r-end">${esc(Dates.label(o || d.date, today))}</span>` })), 'Add a birthday or another date to see it coming up.')
       + section('About them')
       + (about.length ? `<dl class="band">${about.map(([k, v]) => `<div class="about-row"><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`
@@ -274,7 +274,16 @@
   // ---------- Date form ----------
   // Quick picks for a date's name. md: a fixed month-day the date is set to.
   const DATE_SUGGESTIONS = [{ label: 'Birthday' }, { label: 'Anniversary' }, { label: 'Graduation' },
-    { label: 'Christmas', md: '12-25' }, { label: 'Chrismukkah', md: '12-01' }, { label: 'Hanukkah', md: '12-01' }];
+    { label: 'Christmas', md: '12-25' }, { label: 'Chrismukkah', md: '12-01' }, { label: 'Hanukkah', hebrew: '24 Kislev' }];
+  // Hanukkah's first candle is lit on the evening of 24 Kislev.
+  function nextHebrewDay(target) {
+    const t = Dates.today();
+    for (let i = 0; i < 400; i++) {
+      const d = new Date(Date.parse(`${t}T12:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
+      if (Dates.hebrewDay(d) === target.replace(/^(\d+) (\w+)$/, '$2 $1')) return d;
+    }
+    return '';
+  }
   function dateForm(id, query) {
     const d = id ? S.date(id) : null;
     if (id && !d) return notFound('date');
@@ -287,12 +296,13 @@
       <form class="form body" novalidate>
         ${field('label', 'What’s the date?', v.label, { required: true, placeholder: 'e.g. Birthday' })}
         <div class="chips" role="group" aria-label="Suggestions">
-          ${DATE_SUGGESTIONS.map((x) => `<button type="button" class="chip" data-label="${x.label}" data-md="${x.md || ''}">${x.label}</button>`).join('')}
+          ${DATE_SUGGESTIONS.map((x) => `<button type="button" class="chip" data-label="${x.label}" data-md="${x.md || ''}" data-hebrew="${x.hebrew || ''}">${x.label}</button>`).join('')}
         </div>
         ${field('date', 'Date', v.date, { type: 'date', required: true })}
         <fieldset class="radios"><legend>Repeats</legend>
           <label><input type="radio" name="repeats" value="yearly" ${v.repeats === 'yearly' ? 'checked' : ''}> Every year</label>
-          <label><input type="radio" name="repeats" value="once" ${v.repeats !== 'yearly' ? 'checked' : ''}> One time</label>
+          <label><input type="radio" name="repeats" value="hebrew" ${v.repeats === 'hebrew' ? 'checked' : ''}> Every year, by the Jewish calendar</label>
+          <label><input type="radio" name="repeats" value="once" ${v.repeats === 'once' ? 'checked' : ''}> One time</label>
         </fieldset>
         ${formError()}
         <button class="button wide" type="submit">${d ? 'Save' : 'Add date'}</button>
@@ -307,6 +317,10 @@
         if (b.dataset.md) {
           form.date.value = `${Dates.today().slice(0, 4)}-${b.dataset.md}`;
           form.querySelector('[value=yearly]').checked = true;
+        }
+        if (b.dataset.hebrew) {
+          const d = nextHebrewDay(b.dataset.hebrew);
+          if (d) { form.date.value = d; form.querySelector('[value=hebrew]').checked = true; }
         }
         if (b.dataset.label === 'Graduation') form.querySelector('[value=once]').checked = true;
       }));

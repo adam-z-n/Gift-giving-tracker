@@ -145,8 +145,8 @@ function findVisibleList_(db, id, email) {
 }
 
 /** Remembers each user's display name (their Google first name). */
-function recordUser_(user) {
-  var rows = readAll_('Users');
+function recordUser_(user, usersRows) {
+  var rows = usersRows ? usersRows.slice() : readAll_('Users');
   var mine = rows.filter(function (r) { return r.email === user.email; })[0];
   if (!mine) {
     insert_('Users', { email: user.email, name: user.name }, user.email);
@@ -161,8 +161,11 @@ function recordUser_(user) {
 var DATA_ACTIONS = {
   /** Everything the signed-in user can see, in one call. */
   bootstrap: function (payload, user) {
-    var users = recordUser_(user);
-    var v = visibleData_(loadAll_({ noHistory: true }), user.email);
+    // Read from the snapshot (see Db.js), which is much quicker than reading every tab.
+    var db = snapshot_();
+    db.PriceHistory = [];
+    var users = recordUser_(user, db.Users);
+    var v = visibleData_(db, user.email);
     return {
       me: { email: user.email, name: user.name },
       users: users,
@@ -173,7 +176,7 @@ var DATA_ACTIONS = {
       purchases: v.purchases.map(clean_),
       sources: v.sources.map(clean_),
       links: v.links.map(clean_),
-      priceSearch: serpUsage_(),
+      priceSearch: serpUsage_(db.Settings),
       serverTime: new Date().toISOString()
     };
   },

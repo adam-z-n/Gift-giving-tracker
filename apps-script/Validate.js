@@ -57,7 +57,7 @@ function cleanDate_(d) {
   return {
     label: text_(d.label, 'Date name', 60, true),
     date: ymd_(d.date, 'Date', true),
-    repeats: oneOf_(d.repeats, ['yearly', 'once'], 'once')
+    repeats: oneOf_(d.repeats, ['yearly', 'hebrew', 'once'], 'once')
   };
 }
 
