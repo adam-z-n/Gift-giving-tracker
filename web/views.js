@@ -493,15 +493,6 @@
   }
 
   // ---------- Item form ----------
-  function nameFromUrl(url) {
-    try {
-      const u = new URL(url);
-      const seg = u.pathname.split('/').filter((s) => s && !/^(dp|p|ip|product|products|item|gp|s)$/i.test(s) && !/^[A-Z0-9]{10}$/.test(s))
-        .sort((a, b) => b.length - a.length)[0] || '';
-      const words = decodeURIComponent(seg).replace(/\.[a-z]+$/i, '').replace(/[-_+]+/g, ' ').trim();
-      return words && /[a-z]/i.test(words) ? words.charAt(0).toUpperCase() + words.slice(1, 80) : '';
-    } catch (e) { return ''; }
-  }
 
   // ---------- Price helpers ----------
   /** One line about an item's price: best store, or link only. */
@@ -594,8 +585,10 @@
     const bought = it && it.status === 'bought';
     // Offers on screen: currently watched stores first (ticked), then search results.
     const watched = it ? S.sourcesFor(it.id).map((x) => ({ store: x.store, title: x.title, price: Number(x.current_price), product_id: x.product_id, url: x.url, note: 'Watching now' })) : [];
-    const offerState = { offers: watched.slice(), checked: new Set(watched.map(offerKey)), searched: !!watched.length, query: it ? (it.search_query || it.name) : '' };
+    const offerState = { offers: watched.slice(), looser: [], showLooser: false, checked: new Set(watched.map(offerKey)),
+      searched: !!watched.length, query: it ? (it.search_query || it.name) : '' };
     const back = it ? `#item/${it.id}` : (l ? `#list/${l.id}` : '#lists');
+    const canSearch = configured && !bought;
 
     const html = `
       <div class="view-header">${backLink(back, 'Cancel')}${l ? `<span class="muted small">${it ? 'On' : 'Adding to'} <strong>${esc(l.name)}</strong></span>` : ''}</div>
@@ -606,22 +599,22 @@
             <input id="url" name="url" type="url" inputmode="url" value="${esc(it ? it.url : '')}" placeholder="https://…" autocomplete="off">
             <button type="button" class="paste" data-paste>Paste link</button>
           </div>
+          <p class="hint" data-link-status role="status" aria-live="polite"></p>
         </div>
         ${field('name', 'Name', it ? it.name : '', { required: true, placeholder: 'e.g. Wooden marble run' })}
         ${bought ? '<p class="hint">This item is bought, so its prices aren’t watched.</p>' : `
         <section class="prices" aria-label="Prices at stores">
           ${configured ? `
-            <div class="search-row" data-search-row ${offerState.searched ? '' : 'hidden'}>
-              <label for="query" class="small muted-strong">Search for</label>
-              <div class="input-with-button"><input id="query" type="search" value="${esc(offerState.query)}" autocomplete="off">
-                <button type="button" class="paste" data-search>Search again</button></div>
+            <div class="search-row">
+              <label for="query" class="small muted-strong">Search stores for</label>
+              <textarea id="query" rows="2" autocomplete="off" placeholder="Product name">${esc(offerState.query)}</textarea>
+              <button type="button" class="button secondary wide" data-search>${offerState.searched ? 'Search again' : 'Find prices'}</button>
             </div>
-            <button type="button" class="button secondary wide" data-find ${offerState.searched ? 'hidden' : ''}>Find prices at stores</button>
             <div data-offers aria-live="polite"></div>
-            ${searchUsageLine()}`
+            <div data-usage>${searchUsageLine()}</div>`
           : '<p class="hint">Price search isn’t set up yet (it needs a SerpApi key in Script Properties). For now, items are saved as links.</p>'}
         </section>`}
-        <div data-target-field ${configured && !bought ? '' : 'hidden'}>
+        <div data-target-field ${canSearch ? '' : 'hidden'}>
           ${field('target', 'Target price', it && it.target_price !== '' && it.target_price != null ? String(it.target_price) : '', { inputmode: 'decimal', optional: true, placeholder: '$0.00', hint: 'You’ll see when the best price is at or below this.' })}
         </div>
         ${field('description', 'Description', it ? it.description : '', { textarea: true, optional: true, placeholder: 'The big set, not the starter kit' })}
@@ -638,63 +631,101 @@
     function bind(root) {
       const form = root.querySelector('form');
       const offersEl = root.querySelector('[data-offers]');
+      const queryEl = root.querySelector('#query');
+      const searchBtn = root.querySelector('[data-search]');
       const saveBtn = root.querySelector('[data-save]');
       const linkOnly = root.querySelector('[data-link-only]');
+      const linkStatus = root.querySelector('[data-link-status]');
+      // Names and search words filled in from a link can be replaced by better ones, until the user types their own.
+      let nameIsAuto = !it, queryIsAuto = !it;
+      let lookupFor = '';
 
-      const fillName = () => { if (!form.name.value.trim()) form.name.value = nameFromUrl(form.url.value.trim()); };
+      function setName(v) { if (v && (nameIsAuto || !form.name.value.trim())) { form.name.value = v; nameIsAuto = true; } }
+      function setQuery(v) { if (queryEl && v && (queryIsAuto || !queryEl.value.trim())) { queryEl.value = v; queryIsAuto = true; } }
+
+      async function useLink(raw) {
+        const url = (raw || '').trim();
+        if (!/^https?:\/\/\S+$/i.test(url) || url === lookupFor) return;
+        lookupFor = url;
+        const fromAddress = Links.nameFromUrl(url);
+        setName(fromAddress); setQuery(form.name.value.trim());
+        linkStatus.textContent = 'Reading the link…';
+        try {
+          const d = await S.lookupLink(url);
+          if (lookupFor !== url) return; // a newer link was pasted meanwhile
+          const better = d.title || (!fromAddress && d.finalUrl ? Links.nameFromUrl(d.finalUrl) : '');
+          if (better) { setName(better); setQuery(better); }
+          linkStatus.textContent = d.title ? `Found: ${d.title}` : better || fromAddress
+            ? 'The store didn’t share its page title, so the name comes from the link. Check it reads right.'
+            : 'Couldn’t read this link. Type the product name.';
+        } catch (e) {
+          linkStatus.textContent = fromAddress ? 'Name taken from the link. Check it reads right.' : 'Couldn’t read this link. Type the product name.';
+        }
+      }
 
       function updateButtons() {
         const n = offerState.checked.size;
         saveBtn.textContent = n ? `Save and watch ${n} store${n === 1 ? '' : 's'}` : 'Save item';
         if (linkOnly) linkOnly.hidden = !(n && offerState.searched);
+        if (searchBtn) searchBtn.textContent = offerState.searched ? 'Search again' : 'Find prices';
+      }
+
+      function offerRow(o, n) {
+        return `
+              <label class="group-row offer">
+                <input type="checkbox" data-offer="${n}" ${offerState.checked.has(offerKey(o)) ? 'checked' : ''}>
+                <span class="row-main"><span class="row-title">${esc(o.store)}${o.yourLink ? ' <span class="badge">Your link</span>' : ''}</span>
+                  <span class="row-sub clamp">${esc([o.note, o.title].filter(Boolean).join(' · '))}</span></span>
+                <span class="row-end">${esc(money(o.price))}${o.old_price ? `<span class="was">was ${esc(money(o.old_price))}</span>` : ''}</span>
+              </label>`;
       }
 
       function drawOffers() {
-        if (!offersEl) return;
+        if (!offersEl) { updateButtons(); return; }
         if (!offerState.searched) { offersEl.innerHTML = ''; updateButtons(); return; }
-        offersEl.innerHTML = offerState.offers.length ? `
+        const shown = offerState.showLooser ? offerState.offers.concat(offerState.looser) : offerState.offers;
+        offersEl.innerHTML = (shown.length ? `
           <fieldset class="offers"><legend class="small muted-strong">Choose stores to watch</legend>
-            <div class="group">${offerState.offers.map((o, n) => `
-              <label class="group-row offer">
-                <input type="checkbox" data-offer="${n}" ${offerState.checked.has(offerKey(o)) ? 'checked' : ''}>
-                <span class="row-main"><span class="row-title">${esc(o.store)}</span>
-                  <span class="row-sub clamp">${esc([o.note, o.title].filter(Boolean).join(' · '))}</span></span>
-                <span class="row-end">${esc(money(o.price))}${o.old_price ? `<span class="was">was ${esc(money(o.old_price))}</span>` : ''}</span>
-              </label>`).join('')}</div>
+            <div class="group">${shown.map(offerRow).join('')}</div>
           </fieldset>`
-          : '<div class="card empty"><span class="muted">No store prices found. Try different search words, or save the link only.</span></div>';
+          : '<div class="card empty"><span class="muted">No close matches at stores. Try different search words, or save the link only.</span></div>')
+          + (offerState.looser.length && !offerState.showLooser
+            ? `<button type="button" class="link-button" data-looser>Show ${offerState.looser.length} looser match${offerState.looser.length === 1 ? '' : 'es'}</button>` : '');
         offersEl.querySelectorAll('[data-offer]').forEach((cb) => cb.addEventListener('change', () => {
-          const o = offerState.offers[Number(cb.dataset.offer)];
+          const o = shown[Number(cb.dataset.offer)];
           if (cb.checked) offerState.checked.add(offerKey(o)); else offerState.checked.delete(offerKey(o));
           updateButtons();
         }));
+        const more = offersEl.querySelector('[data-looser]');
+        if (more) more.addEventListener('click', () => { offerState.showLooser = true; drawOffers(); });
         updateButtons();
       }
 
-      async function runSearch(q) {
-        q = (q || '').trim();
-        if (!q) { showError(root, 'Add a name first, then find prices.'); form.name.focus(); return; }
+      async function runSearch() {
+        const q = (queryEl.value || form.name.value).trim();
+        if (!q) { showError(root, 'Add a name or a link first, then find prices.'); form.name.focus(); return; }
         showError(root, '');
         offersEl.innerHTML = '<div class="card" role="status"><strong>Searching stores…</strong></div>';
+        searchBtn.disabled = true;
         try {
           const d = await S.searchPrices(q);
-          const keep = offerState.offers.filter((o) => offerState.checked.has(offerKey(o)));
+          const keep = offerState.offers.concat(offerState.looser).filter((o) => offerState.checked.has(offerKey(o)));
           const seen = new Set(keep.map(offerKey));
-          const fresh = d.offers.filter((o) => !seen.has(offerKey(o)));
-          offerState.offers = keep.concat(fresh);
-          // Tick the three cheapest new offers when nothing is chosen yet.
-          if (!keep.length) fresh.slice(0, 3).forEach((o) => offerState.checked.add(offerKey(o)));
+          const ranked = Links.rankOffers(d.offers.filter((o) => !seen.has(offerKey(o))), q, form.url.value.trim(), offerKey);
+          offerState.offers = keep.concat(ranked.offers);
+          offerState.looser = ranked.looser;
+          offerState.showLooser = false;
+          if (!keep.length) ranked.suggested.forEach((k) => offerState.checked.add(k));
           offerState.searched = true;
           offerState.query = d.query;
-          root.querySelector('[data-search-row]').hidden = false;
-          root.querySelector('#query').value = d.query;
-          const find = root.querySelector('[data-find]'); if (find) find.hidden = true;
-          const usage = root.querySelector('.prices .hint');
-          if (usage) usage.outerHTML = searchUsageLine() || '<p class="hint"></p>';
+          queryEl.value = d.query;
+          const usage = root.querySelector('[data-usage]');
+          if (usage) usage.innerHTML = searchUsageLine();
         } catch (e) {
           offersEl.innerHTML = '';
           showError(root, e.message);
         }
+        searchBtn.disabled = false;
         drawOffers();
       }
 
@@ -705,20 +736,20 @@
           if (!m) { showError(root, 'There’s no link on the clipboard. Copy one first.'); return; }
           form.url.value = m[0];
           showError(root, '');
-          fillName();
-          form.name.focus();
+          useLink(m[0]);
         } catch (e) {
           showError(root, 'Couldn’t read the clipboard. Tap the link box and paste instead.');
           form.url.focus();
         }
       });
-      form.url.addEventListener('change', fillName);
-      const find = root.querySelector('[data-find]');
-      if (find) find.addEventListener('click', () => { fillName(); runSearch(form.name.value); });
-      const again = root.querySelector('[data-search]');
-      if (again) again.addEventListener('click', () => runSearch(root.querySelector('#query').value));
-      const qInput = root.querySelector('#query');
-      if (qInput) qInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(qInput.value); } });
+      form.url.addEventListener('change', () => useLink(form.url.value));
+      form.url.addEventListener('paste', () => setTimeout(() => useLink(form.url.value), 0));
+      form.name.addEventListener('input', () => { nameIsAuto = false; if (queryIsAuto || !queryEl || !queryEl.value.trim()) { setQuery(form.name.value.trim()); queryIsAuto = true; } });
+      if (queryEl) {
+        queryEl.addEventListener('input', () => { queryIsAuto = false; });
+        queryEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
+      }
+      if (searchBtn) searchBtn.addEventListener('click', runSearch);
 
       function save(watchStores) {
         const url = form.url.value.trim();
@@ -730,12 +761,11 @@
         const fields = { list_id: form.list.value, name, url, description: form.description.value.trim(),
           on_buy_now: form.querySelector('#buynow').checked, target_price: target };
         if (!bought && (offerState.searched || watched.length)) {
-          fields.sources = watchStores ? offerState.offers.filter((o) => offerState.checked.has(offerKey(o)))
+          fields.sources = watchStores ? offerState.offers.concat(offerState.looser).filter((o) => offerState.checked.has(offerKey(o)))
             .map((o) => ({ store: o.store, title: o.title, price: o.price, product_id: o.product_id, url: o.url })) : [];
           fields.search_query = offerState.query;
         }
-        const row = S.saveItem(Object.assign({}, it || {}, fields));
-        Promise.resolve(row).then((r) => {
+        Promise.resolve(S.saveItem(Object.assign({}, it || {}, fields))).then((r) => {
           if (!it) toast(`Added to ${S.list(fields.list_id).name}.`);
           location.hash = `#item/${r.id}`;
         });
@@ -745,14 +775,14 @@
       if (linkOnly) linkOnly.addEventListener('click', () => save(false));
       const del = root.querySelector('[data-delete]');
       if (del) del.addEventListener('click', async () => {
-        const back = it.list_id;
+        const backTo = it.list_id;
         const undo = await S.deleteItem(it.id);
         toast(`“${it.name}” deleted.`, { label: 'Undo', run: undo });
-        location.hash = `#list/${back}`;
+        location.hash = `#list/${backTo}`;
       });
 
       drawOffers();
-      if (query.find && find) { fillName(); runSearch(form.name.value); }
+      if (query.find && searchBtn) runSearch();
     }
     return { html, bind };
   }
@@ -805,5 +835,5 @@
     return { html };
   }
 
-  window.Views = { resetListFilter, itemView, listsTab, personView, personForm, dateForm, listForm, listView, itemForm, boughtForm, buyTab, ideasTab, _nameFromUrl: nameFromUrl };
+  window.Views = { resetListFilter, itemView, listsTab, personView, personForm, dateForm, listForm, listView, itemForm, boughtForm, buyTab, ideasTab };
 })();
