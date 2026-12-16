@@ -284,7 +284,7 @@
       <form class="form body" novalidate>
         ${field('label', 'What’s the date?', v.label, { required: true, placeholder: 'e.g. Birthday' })}
         <div class="chips" role="group" aria-label="Suggestions">
-          ${['Birthday', 'Anniversary', 'Graduation', 'Name day'].map((s) => `<button type="button" class="chip" data-label="${s}">${s}</button>`).join('')}
+          ${['Birthday', 'Anniversary', 'Graduation'].map((s) => `<button type="button" class="chip" data-label="${s}">${s}</button>`).join('')}
         </div>
         ${field('date', 'Date', v.date, { type: 'date', required: true })}
         <fieldset class="radios"><legend>Repeats</legend>
