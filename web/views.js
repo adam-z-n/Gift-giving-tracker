@@ -1,6 +1,7 @@
-// The app's screens. Each view returns { html, bind(root) }.
+// The app's screens. Each view returns { html, bind(root, rerender) }.
+// Every screen has the same shape: a tinted header, then section labels over full-width bands of rows.
 (function () {
-  const { esc, safeUrl, initials, ICONS, sharingLabel, backLink, toast } = UI;
+  const { esc, safeUrl, ICONS, toast } = UI;
   const S = Store;
 
   // ---------- small pieces ----------
@@ -8,37 +9,121 @@
     if (n === '' || n === null || n === undefined || isNaN(Number(n))) return '';
     return '$' + Number(n).toFixed(2).replace(/\.00$/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 
-  function boughtLine(i) {
+  const SVG = {
+    chev: '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+    watch: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
+    star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>',
+    tick: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>'
+  };
+
+  /** The tinted header every screen starts with. title is HTML. */
+  function header(title, opts = {}) {
+    return `<header class="hdr">
+      ${opts.crumb || ''}
+      <div class="hdr-top"><h1>${title}</h1>${opts.right || ''}</div>
+      ${opts.meta ? `<p class="hdr-meta">${opts.meta}</p>` : ''}${opts.extra || ''}
+    </header>`;
+  }
+  function formHeader(title, cancelHref, sub) {
+    return header(esc(title), { right: `<a class="hdr-link" href="${esc(cancelHref)}">Cancel</a>`, meta: sub ? esc(sub) : '' });
+  }
+  function section(title, right = '') {
+    return `<div class="sec"><h2>${title}</h2>${right}</div>`;
+  }
+  function band(rows, empty) {
+    return `<div class="band">${rows.length ? rows.join('') : `<div class="r empty-row">${empty || ''}</div>`}</div>`;
+  }
+  /** One row: a link with a title and a line under it, plus anything on the right. */
+  function row(o) {
+    return `<div class="r ${o.struck ? 'is-struck' : ''}">${o.left || ''}
+      <a class="r-main" href="${esc(o.href)}"><span class="r-title">${o.title}</span>${o.sub ? `<span class="r-sub">${o.sub}</span>` : ''}</a>${o.right || ''}</div>`;
+  }
+  function sharingWord(r) {
+    return r && r.visibility === 'shared' ? '<span class="r-end" style="color:var(--blue);font-size:13px">Shared</span>'
+      : '<span class="r-end" style="color:var(--muted);font-size:13px">Only me</span>';
+  }
+
+  /** "Our kid • Christmas", or just "Teacher gifts". */
+  function listName(l, opts = {}) {
+    const p = l && l.person_id ? S.person(l.person_id) : null;
+    if (!l) return '';
+    if (!p) return esc(l.name);
+    return opts.plain ? `${esc(p.name)} • ${esc(l.name)}` : `<span class="pre">${esc(p.name)} •</span> ${esc(l.name)}`;
+  }
+
+  /** Someone's name as shown: "You" for me. */
+  function who(emailOrName) {
+    if (!emailOrName) return '';
+    return S.state.me && emailOrName === S.state.me.email ? 'You' : S.nameOf(emailOrName);
+  }
+  function gettingIt(i) {
+    if (!i.assignee) return '';
+    const n = who(i.assignee);
+    return n === 'You' ? 'You’re getting it' : `${esc(Occasions.possessive(n))} getting it`;
+  }
+
+  /** The price-watch tag, only when a price is being watched. */
+  function watchTag(i) {
+    if (i.status === 'bought' || !S.sourcesFor(i.id).length) return '';
+    const best = S.bestSource(i.id);
+    if (!best) return `<span class="watch">${SVG.watch}Watching</span>`;
+    const drop = Number(best.first_price) - Number(best.current_price);
+    return `<span class="watch">${SVG.watch}${esc(money(best.current_price))}<span class="visually-hidden"> best price, at ${esc(best.store)}</span></span>`
+      + (drop >= 0.5 ? ` <strong class="good-text">down ${esc(money(drop))}</strong>` : '');
+  }
+
+  function purchasedLine(i) {
     const p = S.purchaseFor(i.id);
-    if (!p) return 'Bought';
-    return ['Bought', `paid by ${esc(S.nameOf(p.paid_by))}`, p.price_paid !== '' ? esc(money(p.price_paid)) : '',
-      p.store ? `at ${esc(p.store)}` : ''].filter(Boolean).join(' · ').replace('Bought · paid', 'Paid');
+    const payer = p && p.paid_by ? who(p.paid_by) : (i.assignee ? who(i.assignee) : '');
+    return ['<span class="purchased">Purchased</span>', esc(payer), p && p.price_paid !== '' ? esc(money(p.price_paid)) : '']
+      .filter(Boolean).join(' · ');
   }
 
-  function buyNowButton(i) {
+  /** The status line under an item: who's getting it, or purchased, and its price watch. */
+  function statusLine(i, opts = {}) {
+    if (i.status === 'bought') return [opts.prefix, purchasedLine(i)].filter(Boolean).join(' · ');
+    return [opts.prefix, opts.showUnassigned && !i.assignee ? 'Not assigned' : gettingIt(i), watchTag(i)].filter(Boolean).join(' · ');
+  }
+
+  function starButton(i) {
     const on = i.on_buy_now === true;
-    return `<button type="button" class="pill-toggle" data-buynow="${esc(i.id)}" aria-pressed="${on}">${on ? '★ On Buy now' : '☆ Buy now'}</button>`;
+    return `<button type="button" class="star" data-star="${esc(i.id)}" aria-pressed="${on}" aria-label="Buy now: ${esc(i.name)}">${SVG.star}</button>`;
   }
-  function when(o) {
-    if (!o) return '';
-    return `${esc(Dates.label(o.ymd, Dates.today()))} · ${esc(Dates.countdown(o.days))}`;
-  }
-
-  function personLine(p) {
-    const next = S.personNextDate(p.id);
-    const n = S.listsFor(p.id).length;
-    const parts = [next ? `Next: ${esc(next.label || 'date')} ${esc(Dates.label(next.ymd, Dates.today()))}` : 'No dates yet',
-      `${n} list${n === 1 ? '' : 's'}`];
-    return parts.join(' · ');
+  function tickButton(i) {
+    const done = i.status === 'bought';
+    return `<button type="button" class="tick" data-tick="${esc(i.id)}" aria-pressed="${done}" aria-label="Purchased: ${esc(i.name)}"><span>${done ? SVG.tick : ''}</span></button>`;
   }
 
-  function listLine(l) {
-    const p = l.person_id ? S.person(l.person_id) : null;
-    const d = S.listDate(l);
-    const n = S.itemsIn(l.id).filter((i) => i.status !== 'bought').length;
-    return [p ? `For ${esc(p.name)}` : 'No person', d ? esc(Dates.label(d.ymd, Dates.today())) : '',
-      `${n} idea${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+  /** What a quick purchase records: who it's going to (the list's person) and who it's from (who's getting it, if not us). */
+  function quickPurchase(it, listId) {
+    const l = S.list(listId || it.list_id);
+    const p = l && l.person_id ? S.person(l.person_id) : null;
+    const f = {};
+    if (p) f.going_to = p.name;
+    if (it.assignee && !it.assignee.includes('@')) f.gift_from = it.assignee;
+    return f;
+  }
+
+  /** One tap on the round check marks an item purchased (nothing else needed), or undoes it. */
+  function bindRowActions(root) {
+    root.querySelectorAll('[data-star]').forEach((b) => b.addEventListener('click', () => {
+      const it = S.item(b.dataset.star);
+      if (it) S.setBuyNow(it.id, !(it.on_buy_now === true));
+    }));
+    root.querySelectorAll('[data-tick]').forEach((b) => b.addEventListener('click', () => {
+      const it = S.item(b.dataset.tick);
+      if (!it) return;
+      if (it.status !== 'bought') {
+        S.markBought(it.id, quickPurchase(it));
+        return;
+      }
+      const pur = S.purchaseFor(it.id);
+      const hasDetails = pur && (pur.paid_by || pur.price_paid !== '' || pur.store);
+      if (hasDetails && !confirm(`Mark “${it.name}” as not purchased? Its purchase details will be cleared.`)) return;
+      S.unmarkBought(it.id);
+    }));
   }
 
   function field(id, label, value, opts = {}) {
@@ -51,7 +136,7 @@
   function sharingSwitch(id, on, opts = {}) {
     return `<label class="switch-row ${opts.disabled ? 'is-disabled' : ''}" for="${id}">
       <span class="switch-text"><strong>Share with your partner</strong><span class="hint">${esc(opts.hint || (on ? 'You both can see and edit this.' : 'Only you can see this.'))}</span></span>
-      <input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''} ${opts.disabled ? 'disabled' : ''}>
+      <span class="switch"><input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''} ${opts.disabled ? 'disabled' : ''}><span></span></span>
     </label>`;
   }
 
@@ -59,7 +144,19 @@
   function showError(root, msg) { const el = root.querySelector('[data-error]'); if (el) el.textContent = msg; }
 
   function notFound(what) {
-    return { html: `${backLink('#lists', 'Lists')}<div class="card empty"><strong>That ${esc(what)} isn’t here</strong><span class="muted">It may have been deleted, or isn’t shared with you.</span></div>` };
+    return { html: `${header(`That ${esc(what)} isn’t here`, { meta: 'It may have been deleted, or isn’t shared with you.' })}
+      <a class="button wide primary" href="#lists">Go to your lists</a>` };
+  }
+
+  function listCounts(l) {
+    const items = S.itemsIn(l.id);
+    const open = items.filter((i) => i.status !== 'bought').length;
+    const bought = items.length - open;
+    return [plural(open, 'idea'), bought ? `${bought} purchased` : ''].filter(Boolean);
+  }
+  function dateBits(d) {
+    if (!d) return [];
+    return [esc(Dates.label(d.ymd, Dates.today())), d.days >= 0 ? esc(Dates.countdown(d.days)) : ''].filter(Boolean);
   }
 
   // ---------- Lists tab ----------
@@ -70,23 +167,19 @@
       const ka = da && da.days >= 0 ? da.days : 1e9, kb = db && db.days >= 0 ? db.days : 1e9;
       return ka - kb || a.name.localeCompare(b.name);
     });
-    const html = `
-      <div class="view-header"><h1>Lists</h1></div>
-      <div class="section-head"><h2 class="section-label">People</h2><a href="#person/new">+ Add person</a></div>
-      ${people.length ? `<div class="stack">${people.map((p) => `
-        <a class="row-card" href="#person/${esc(p.id)}">
-          <span class="avatar" aria-hidden="true">${esc(initials(p.name))}</span>
-          <span class="row-main"><span class="row-title">${esc(p.name)}</span><span class="row-sub">${personLine(p)}</span></span>
-          ${sharingLabel(p)}
-        </a>`).join('')}</div>`
-        : `<div class="card empty"><strong>No people yet</strong><span class="muted">Add the people you buy for, with their birthdays and what they like.</span></div>`}
-      <div class="section-head"><h2 class="section-label">All lists</h2><a href="#list/new">+ New list</a></div>
-      ${lists.length ? `<div class="group">${lists.map((l) => `
-        <a class="group-row" href="#list/${esc(l.id)}">
-          <span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-sub">${listLine(l)}</span></span>
-          ${sharingLabel(l)}
-        </a>`).join('')}</div>`
-        : `<div class="card empty"><strong>No lists yet</strong><span class="muted">A list can be for a person (like a birthday) or for anything (like teacher gifts).</span></div>`}`;
+    const personSub = (p) => {
+      const next = S.personNextDate(p.id);
+      const n = S.listsFor(p.id).length;
+      return [next ? `Next: ${esc(next.label || 'date')} ${esc(Dates.label(next.ymd, Dates.today()))}` : 'No dates yet', plural(n, 'list')].join(' · ');
+    };
+    const html = header('Lists', { meta: `${plural(people.length, 'person', 'people')} · ${plural(lists.length, 'list')}` })
+      + section('People', '<a href="#person/new">+ Add person</a>')
+      + band(people.map((p) => row({ href: `#person/${p.id}`, title: esc(p.name), sub: personSub(p), right: sharingWord(p) + SVG.chev })),
+        'Add the people you buy for, with their birthdays and what they like.')
+      + section('All lists', '<a href="#list/new">+ New list</a>')
+      + band(lists.map((l) => row({ href: `#list/${l.id}`, title: listName(l),
+        sub: dateBits(S.listDate(l)).concat(listCounts(l)).join(' · '), right: sharingWord(l) + SVG.chev })),
+      'A list can be for a person (like a birthday) or for anything (like teacher gifts).');
     return { html };
   }
 
@@ -94,46 +187,29 @@
   function personView(id) {
     const p = S.person(id);
     if (!p) return notFound('person');
-    const dates = S.datesFor(id).map((d) => ({ d, o: Dates.nextOccurrence(d.date, d.repeats, Dates.today()) }))
-      .sort((a, b) => (a.o || '').localeCompare(b.o || ''));
+    const today = Dates.today();
+    const dates = S.datesFor(id).map((d) => ({ d, o: Dates.nextOccurrence(d.date, d.repeats, today) }))
+      .sort((a, b) => (a.o || '9999').localeCompare(b.o || '9999'));
     const lists = S.listsFor(id);
     const about = [['Likes', p.likes], ['Sizes', p.sizes], ['Has', p.has], ['Avoid', p.avoid]].filter(([, v]) => v);
-    const mine = S.isMine(p);
-    const html = `
-      <div class="view-header">${backLink('#lists', 'Lists')}<a class="text-link" href="#person/${esc(id)}/edit">Edit</a></div>
-      <div class="person-head"><span class="avatar large" aria-hidden="true">${esc(initials(p.name))}</span><h1>${esc(p.name)}</h1></div>
-      ${mine ? sharingSwitch('share-person', p.visibility === 'shared',
-        { hint: p.visibility === 'shared' ? 'You both see this profile and its lists.' : 'Only you see this profile and its lists.' })
-        : `<p class="muted">${sharingLabel(p)} · Added by ${esc(S.nameOf(p.owner_email))}</p>`}
-      <div class="section-head"><h2 class="section-label">Dates</h2><a href="#date/new?person=${esc(id)}">+ Add date</a></div>
-      ${dates.length ? `<div class="group">${dates.map(({ d, o }) => `
-        <a class="group-row" href="#date/${esc(d.id)}/edit">
-          <span class="row-main"><span class="row-title">${esc(d.label)}</span><span class="row-sub">${d.repeats === 'yearly' ? 'Every year' : 'One time'}${o ? ` · ${esc(Dates.countdown(Dates.daysBetween(Dates.today(), o)))}` : ''}</span></span>
-          <span class="row-end">${esc(Dates.label(o || d.date, Dates.today()))}</span>
-        </a>`).join('')}</div>`
-        : `<div class="card empty"><span class="muted">Add a birthday or another date to see it coming up.</span></div>`}
-      <h2 class="section-label">About them</h2>
-      ${about.length ? `<dl class="about card">${about.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`
-        : `<div class="card empty"><span class="muted">Add what they like, sizes, what they already have and what to avoid. <a href="#person/${esc(id)}/edit">Add details</a></span></div>`}
-      <div class="section-head"><h2 class="section-label">Lists for ${esc(p.name)}</h2><a href="#list/new?person=${esc(id)}">+ New list</a></div>
-      ${lists.length ? `<div class="group">${lists.map((l) => `
-        <a class="group-row" href="#list/${esc(l.id)}"><span class="row-main"><span class="row-title">${esc(l.name)}</span><span class="row-sub">${listLine(l)}</span></span>${sharingLabel(l)}</a>`).join('')}</div>`
-        : `<div class="card empty"><span class="muted">No lists for ${esc(p.name)} yet.</span></div>`}
-      <button class="button secondary wide" type="button" disabled aria-describedby="ideas-later">Get ideas for ${esc(p.name)}</button>
-      <p class="hint center" id="ideas-later">Gift ideas arrive in a later update.</p>`;
-
-    function bind(root) {
-      const sw = root.querySelector('#share-person');
-      if (sw) sw.addEventListener('change', () => {
-        if (!sw.checked && S.listsFor(id).length &&
-            !confirm(`Make ${p.name} “Only me”? Their ${S.listsFor(id).length} list(s) will become “Only me” too.`)) {
-          sw.checked = true; return;
-        }
-        S.savePerson(Object.assign({}, p, { visibility: sw.checked ? 'shared' : 'private' }));
-        toast(sw.checked ? `${p.name} is now shared.` : `${p.name} is now “Only me”.`);
-      });
-    }
-    return { html, bind };
+    const next = S.personNextDate(id);
+    const meta = [p.visibility === 'shared' ? 'Shared' : 'Only me',
+      next ? `Next: ${esc(next.label || 'date')}, ${esc(Dates.label(next.ymd, today))} (${esc(Dates.countdown(next.days))})` : '',
+      S.isMine(p) ? '' : `Added by ${esc(S.nameOf(p.owner_email))}`].filter(Boolean).join(' · ');
+    const html = header(esc(p.name), { meta, right: `<a class="hdr-link" href="#person/${esc(id)}/edit">Edit</a>` })
+      + section('Dates', `<a href="#date/new?person=${esc(id)}">+ Add date</a>`)
+      + band(dates.map(({ d, o }) => row({ href: `#date/${d.id}/edit`, title: esc(d.label),
+        sub: (d.repeats === 'yearly' ? 'Every year' : 'One time') + (o ? ` · ${esc(Dates.countdown(Dates.daysBetween(today, o)))}` : ''),
+        right: `<span class="r-end">${esc(Dates.label(o || d.date, today))}</span>` })), 'Add a birthday or another date to see it coming up.')
+      + section('About them')
+      + (about.length ? `<dl class="band">${about.map(([k, v]) => `<div class="about-row"><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`
+        : band([], `<a href="#person/${esc(id)}/edit">Add what they like, sizes, what they have and what to avoid</a>`))
+      + section('Lists', `<a href="#list/new?person=${esc(id)}">+ New list</a>`)
+      + band(lists.map((l) => row({ href: `#list/${l.id}`, title: esc(l.name), sub: dateBits(S.listDate(l)).slice(0, 1).concat(listCounts(l)).join(' · '), right: SVG.chev })),
+        `No lists for ${esc(p.name)} yet.`)
+      + `<button class="button secondary wide primary" type="button" disabled aria-describedby="ideas-later">Get ideas for ${esc(p.name)}</button>
+         <p class="hint center" id="ideas-later">Gift ideas arrive in a later update.</p>`;
+    return { html };
   }
 
   // ---------- Person form ----------
@@ -143,9 +219,8 @@
     const v = p || { name: '', likes: '', sizes: '', has: '', avoid: '', visibility: 'shared' };
     const canShare = !p || S.isMine(p);
     const html = `
-      <div class="view-header">${backLink(p ? `#person/${p.id}` : (query.then === 'list' ? '#list/new' : '#lists'), 'Cancel')}</div>
-      <h1>${p ? `Edit ${esc(p.name)}` : 'Add a person'}</h1>
-      <form class="form" novalidate>
+      ${formHeader(p ? `Edit ${p.name}` : 'Add a person', p ? `#person/${p.id}` : (query.then === 'list' ? '#list/new' : '#lists'))}
+      <form class="form body" novalidate>
         ${field('name', 'Name', v.name, { required: true, placeholder: 'e.g. Grandma' })}
         ${field('likes', 'Likes', v.likes, { textarea: true, optional: true, placeholder: 'Building, space, sports' })}
         ${field('sizes', 'Sizes', v.sizes, { optional: true, placeholder: 'Shirt youth M, shoe 4' })}
@@ -165,6 +240,8 @@
         const name = String(fd.get('name') || '').trim();
         if (!name) { showError(root, 'Please add a name.'); form.name.focus(); return; }
         const sw = form.querySelector('#visibility');
+        if (p && sw && !sw.checked && p.visibility === 'shared' && S.listsFor(p.id).length &&
+            !confirm(`Make ${p.name} “Only me”? Their ${S.listsFor(p.id).length} list(s) will become “Only me” too.`)) return;
         const row = await S.savePerson(Object.assign({}, p || {}, {
           name, likes: fd.get('likes'), sizes: fd.get('sizes'), has: fd.get('has'), avoid: fd.get('avoid'),
           visibility: sw ? (sw.checked ? 'shared' : 'private') : v.visibility
@@ -194,9 +271,8 @@
     if (!p) return notFound('person');
     const v = d || { label: '', date: '', repeats: 'yearly' };
     const html = `
-      <div class="view-header">${backLink(`#person/${p.id}`, 'Cancel')}</div>
-      <h1>${d ? 'Edit date' : `Add a date for ${esc(p.name)}`}</h1>
-      <form class="form" novalidate>
+      ${formHeader(d ? 'Edit date' : `Add a date for ${p.name}`, `#person/${p.id}`)}
+      <form class="form body" novalidate>
         ${field('label', 'What’s the date?', v.label, { required: true, placeholder: 'e.g. Birthday' })}
         <div class="chips" role="group" aria-label="Suggestions">
           ${['Birthday', 'Anniversary', 'Graduation', 'Name day'].map((s) => `<button type="button" class="chip" data-label="${s}">${s}</button>`).join('')}
@@ -261,9 +337,8 @@
     const people = [...S.state.people].sort((a, b) => a.name.localeCompare(b.name));
 
     const html = `
-      <div class="view-header">${backLink(l ? `#list/${l.id}` : (p ? `#person/${p.id}` : '#lists'), 'Cancel')}</div>
-      <h1>${l ? 'Edit list' : 'New list'}</h1>
-      <form class="form" novalidate>
+      ${formHeader(l ? 'Edit list' : 'New list', l ? `#list/${l.id}` : (p ? `#person/${p.id}` : '#lists'))}
+      <form class="form body" novalidate>
         ${field('name', 'Name', dr.name, { required: true, placeholder: 'e.g. Birthday' })}
         <fieldset class="chips-field"><legend>For</legend>
           <div class="chips">
@@ -349,72 +424,30 @@
   }
 
   // ---------- A list ----------
-  let listFilter = 'all';
-  /** Called when arriving at a list from another screen, so it opens on "All". */
-  function resetListFilter() { listFilter = 'all'; }
-
-  function itemCard(i, from) {
-    const bought = i.status === 'bought';
-    const url = safeUrl(i.url);
-    return `
-        <div class="item-card ${bought ? 'is-bought' : ''}">
-          <div class="item-top">
-            <a class="item-main" href="#item/${esc(i.id)}">
-              <span class="row-title">${esc(i.name)}</span>
-              ${i.description ? `<span class="row-sub clamp">${esc(i.description)}</span>` : ''}
-              <span class="row-sub">${bought ? boughtLine(i) : `${priceLine(i)} · Added by ${esc(S.nameOf(i.added_by))}`}</span>
-            </a>
-            ${url ? `<a class="open-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open link for ${esc(i.name)}">Open${ICONS.external}</a>` : ''}
-          </div>
-          <div class="item-actions">
-            ${bought ? `<a class="pill-toggle" href="#bought/${esc(i.id)}?from=${from}">Edit purchase</a>`
-              : `${buyNowButton(i)}<a class="pill-toggle" href="#bought/${esc(i.id)}?from=${from}">Bought</a>`}
-          </div>
-        </div>`;
-  }
-
-  function bindItemActions(root) {
-    root.querySelectorAll('[data-buynow]').forEach((b) => b.addEventListener('click', () => {
-      const it = S.item(b.dataset.buynow);
-      const on = !(it.on_buy_now === true);
-      S.setBuyNow(it.id, on);
-      toast(on ? `“${it.name}” is on Buy now.` : `“${it.name}” is off Buy now.`);
-    }));
-  }
-
   function listView(id) {
     const l = S.list(id);
     if (!l) return notFound('list');
     const p = l.person_id ? S.person(l.person_id) : null;
     const d = S.listDate(l);
-    const all = S.itemsIn(id).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-    const open = all.filter((i) => i.status !== 'bought');
+    const all = S.itemsIn(id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const ideas = all.filter((i) => i.status !== 'bought' && !i.assignee);
+    const getting = all.filter((i) => i.status !== 'bought' && i.assignee);
     const bought = all.filter((i) => i.status === 'bought');
-    const onBuyNow = open.filter((i) => i.on_buy_now === true);
-    const shown = listFilter === 'bought' ? bought : listFilter === 'buynow' ? onBuyNow : open.concat(bought);
-    const empty = { all: 'No ideas yet. Add the first one below.', buynow: 'Nothing from this list is on Buy now. Tap “☆ Buy now” on an item to shortlist it.', bought: 'Nothing bought yet.' }[listFilter];
-    const html = `
-      <div class="view-header">${backLink(p ? `#person/${p.id}` : '#lists', p ? p.name : 'Lists')}<a class="text-link" href="#list/${esc(id)}/edit">Edit</a></div>
-      <h1>${esc(l.name)}</h1>
-      <p class="muted">${p ? `For <a href="#person/${esc(p.id)}">${esc(p.name)}</a>` : 'No person'} · ${sharingLabel(l)} · ${open.length} idea${open.length === 1 ? '' : 's'}</p>
-      <a class="date-button" href="#list/${esc(id)}/edit">${ICONS.calendar}${d ? `<span><strong>${esc(Dates.label(d.ymd, Dates.today()))}</strong> · ${esc(Dates.countdown(d.days))}${d.label ? ` · ${esc(d.label)}` : ''}</span><span class="text-link">Edit date</span>` : '<span>No date</span><span class="text-link">Add a date</span>'}</a>
-      <div class="filters" role="group" aria-label="Show">
-        <button type="button" data-filter="all" aria-pressed="${listFilter === 'all'}">All (${all.length})</button>
-        <button type="button" data-filter="buynow" aria-pressed="${listFilter === 'buynow'}">Buy now (${onBuyNow.length})</button>
-        <button type="button" data-filter="bought" aria-pressed="${listFilter === 'bought'}">Bought (${bought.length})</button>
-      </div>
-      ${shown.length ? `<div class="stack">${shown.map((i) => itemCard(i, 'list')).join('')}</div>`
-        : `<div class="card empty"><span class="muted">${empty}</span></div>`}
-      <a class="button wide sticky-bottom" href="#item/new?list=${esc(id)}">+ Add to ${esc(l.name)}</a>`;
-
-    function bind(root, rerender) {
-      root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { listFilter = b.dataset.filter; rerender(); }));
-      bindItemActions(root);
-    }
-    return { html, bind };
+    const title = (p ? `<a href="#person/${esc(p.id)}">${esc(p.name)}</a> <span class="dot" aria-hidden="true">•</span><span class="visually-hidden">, </span> ` : '') + esc(l.name);
+    const when = d ? `${esc(Dates.label(d.ymd, Dates.today()))}${d.days >= 0 ? ` · <strong>${esc(Dates.countdown(d.days))}</strong>` : ''}` : 'No date';
+    const itemRow = (i) => row({ href: `#item/${i.id}`, title: esc(i.name), sub: statusLine(i), struck: i.status === 'bought',
+      right: (i.status === 'bought' ? '' : starButton(i)) + tickButton(i) });
+    const html = header(title, { meta: `${when} · ${l.visibility === 'shared' ? 'Shared' : 'Only me'}`,
+      right: `<a class="hdr-link" href="#list/${esc(id)}/edit">Edit</a>` })
+      + section(`Ideas · ${ideas.length}`)
+      + band(ideas.map(itemRow), all.length ? 'Every idea has someone getting it.' : 'No ideas yet. Add the first one below.')
+      + (getting.length ? section(`Someone’s getting it · ${getting.length}`) + band(getting.map(itemRow)) : '')
+      + (bought.length ? section(`Purchased · ${bought.length}`) + band(bought.map(itemRow)) : '')
+      + `<a class="button wide sticky-bottom primary" href="#item/new?list=${esc(id)}">+ Add to ${esc(l.name)}</a>`;
+    return { html, bind: bindRowActions };
   }
 
-  // ---------- Mark as bought ----------
+  // ---------- Purchase details ----------
   function boughtForm(itemId, query) {
     const it = S.item(itemId);
     if (!it) return notFound('item');
@@ -423,20 +456,22 @@
     const existing = S.purchaseFor(it.id);
     const me = S.state.me;
     const others = S.otherUsers();
-    const back = query.from === 'buy' ? '#buy' : `#list/${it.list_id}`;
-    const paidBy = existing ? existing.paid_by : me.email;
-    const knownPayer = [me.email].concat(others.map((u) => u.email)).includes(paidBy);
-    const v = existing || { price_paid: '', store: '', going_to: p ? p.name : '', gift_from: 'Both of us', purchased_at: Dates.today() };
+    const back = query.from === 'buy' ? '#buy' : query.from === 'list' ? `#list/${it.list_id}` : `#item/${it.id}`;
+    // Who's getting it is the starting guess for who paid and who it's from.
+    const ours = [me.email].concat(others.map((u) => u.email));
+    const paidBy = (existing && existing.paid_by) || it.assignee || '';
+    const knownPayer = !paidBy || ours.includes(paidBy);
+    const giftFrom = it.assignee ? (ours.includes(it.assignee) ? 'Both of us' : it.assignee) : 'Both of us';
+    const v = Object.assign({ price_paid: '', store: '', going_to: p ? p.name : '', gift_from: giftFrom, purchased_at: Dates.today() }, existing || {});
+    if (existing && !existing.gift_from) v.gift_from = giftFrom;
     const payers = [{ value: me.email, label: `${me.name || 'Me'} (you)` }]
       .concat(others.map((u) => ({ value: u.email, label: u.name || u.email.split('@')[0] })))
       .concat([{ value: 'other', label: 'Someone else' }]);
     const fromChips = ['Both of us', me.name].concat(others.map((u) => u.name)).filter(Boolean);
     const html = `
-      <div class="view-header">${backLink(back, 'Cancel')}<span class="muted small">From <strong>${esc(l ? l.name : '')}</strong></span></div>
-      <h1>${existing ? 'Edit purchase' : 'Mark as bought'}</h1>
-      <p class="lede">${esc(it.name)}</p>
-      <form class="form" novalidate>
-        <fieldset><legend>Who paid</legend>
+      ${formHeader('Purchase details', back, it.name)}
+      <form class="form body" novalidate>
+        <fieldset><legend>Who paid <span class="optional">(optional)</span></legend>
           <div class="segmented">
             ${payers.map((x) => `<label><input type="radio" name="payer" value="${esc(x.value)}" ${(x.value === 'other' ? !knownPayer : x.value === paidBy) ? 'checked' : ''}><span>${esc(x.label)}</span></label>`).join('')}
           </div>
@@ -453,327 +488,429 @@
         </fieldset>
         ${field('when', 'Date bought', v.purchased_at, { type: 'date' })}
         ${formError()}
-        <button class="button wide" type="submit">${existing ? 'Save' : 'Save · stop watching price'}</button>
-        ${existing ? '<button class="button danger wide" type="button" data-unmark>Not bought after all</button>' : ''}
+        <button class="button wide" type="submit">${existing ? 'Save' : 'Save · mark purchased'}</button>
+        ${existing ? '<button class="button danger wide" type="button" data-unmark>Not purchased after all</button>' : ''}
       </form>`;
 
     function bind(root) {
       const form = root.querySelector('form');
       const other = root.querySelector('[data-other]');
       form.querySelectorAll('input[name=payer]').forEach((r) => r.addEventListener('change', () => {
-        other.hidden = form.payer.value !== 'other';
+        other.hidden = form.querySelector('input[name=payer]:checked').value !== 'other';
         if (!other.hidden) root.querySelector('#other-payer').focus();
       }));
       root.querySelectorAll('[data-from]').forEach((b) => b.addEventListener('click', () => { form.from.value = b.dataset.from; }));
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        let payer = form.payer.value;
-        if (payer === 'other') {
-          payer = root.querySelector('#other-payer').value.trim();
-          if (!payer) { showError(root, 'Please say who paid.'); return; }
-        }
+        const picked = form.querySelector('input[name=payer]:checked');
+        let payer = picked ? picked.value : '';
+        if (payer === 'other') payer = root.querySelector('#other-payer').value.trim();
         const price = form.price.value.trim();
         if (price && !/^\$?\s*[\d,]+(\.\d{1,2})?$/.test(price)) { showError(root, 'Price should be an amount like 27.50'); form.price.focus(); return; }
         S.markBought(it.id, {
           paid_by: payer, price_paid: price, store: form.store.value.trim(), going_to: form.going.value.trim(),
           gift_from: form.from.value.trim() || 'Both of us', purchased_at: form.when.value || Dates.today()
         });
-        toast(existing ? 'Purchase updated.' : `“${it.name}” marked bought.`);
+        toast(existing ? 'Purchase details saved.' : `“${it.name}” marked purchased.`);
         location.hash = back;
       });
       const un = root.querySelector('[data-unmark]');
       if (un) un.addEventListener('click', () => {
-        if (!confirm(`Mark “${it.name}” as not bought? The purchase details will be cleared.`)) return;
+        if (!confirm(`Mark “${it.name}” as not purchased? The purchase details will be cleared.`)) return;
         S.unmarkBought(it.id);
         toast(`“${it.name}” is back on the list.`);
-        location.hash = back;
+        location.hash = query.from === 'buy' ? '#buy' : `#item/${it.id}`;
       });
     }
     return { html, bind };
   }
 
-  // ---------- Item form ----------
-
   // ---------- Price helpers ----------
-  /** One line about an item's price: best store, or link only. */
-  function priceLine(i) {
-    const best = S.bestSource(i.id);
-    if (!best) return safeUrl(i.url) ? 'Link only' : 'No link';
-    const n = S.sourcesFor(i.id).length;
-    const drop = Number(best.first_price) - Number(best.current_price);
-    return [`${esc(money(best.current_price))} at ${esc(best.store)}`, drop >= 0.5 ? `<strong class="good-text">down ${esc(money(drop))}</strong>` : '',
-      n > 1 ? `${n} stores` : ''].filter(Boolean).join(' · ');
-  }
-
-  /** How the best price compares with the target, in words. */
-  function targetLine(i, best) {
-    const t = Number(i.target_price);
-    if (!best || !(t > 0)) return '';
-    const diff = Math.round((t - Number(best.current_price)) * 100) / 100;
-    if (diff > 0) return `${money(diff)} below your ${money(t)} target`;
-    if (diff === 0) return `right at your ${money(t)} target`;
-    return `${money(-diff)} above your ${money(t)} target`;
-  }
-
   function searchUsageLine() {
     const u = S.state.priceSearch || {};
     if (!u.configured) return '';
     const left = Math.max(0, (u.limit || 0) - (u.used || 0));
     const warn = left <= Math.ceil((u.limit || 250) * 0.1);
-    return `<p class="hint ${warn ? 'warn-text' : ''}">${left} of ${u.limit} price searches left this month.${warn ? ' Running low: link-only saves don’t use any.' : ''}</p>`;
+    return `<span class="${warn ? 'warn-text' : ''}">Uses 1 of ${left} searches left this month${warn ? '. Running low' : ''}</span>`;
+  }
+  const MONEY_RE = /^\$?\s*[\d,]+(\.\d{1,2})?$/;
+  const toNumber = (v) => Number(String(v).replace(/[$,\s]/g, ''));
+  function shortUrl(u) { return String(u).replace(/^https?:\/\/(www\.)?/i, ''); }
+  function checkedWhen(iso) {
+    if (!iso) return '';
+    const d = String(iso).slice(0, 10);
+    return d === Dates.today() ? 'checked today' : `checked ${Dates.label(d, Dates.today())}`;
   }
 
-  // ---------- Item screen ----------
-  function itemView(id) {
-    const it = S.item(id);
-    if (!it) return notFound('item');
-    const l = S.list(it.list_id);
-    const best = S.bestSource(it.id);
-    const sources = S.sourcesFor(it.id);
-    const bought = it.status === 'bought';
-    const tl = targetLine(it, best);
-    const atTarget = best && Number(it.target_price) > 0 && Number(best.current_price) <= Number(it.target_price);
-    const added = it.created_at ? Dates.label(String(it.created_at).slice(0, 10), Dates.today()) : '';
-    const lastChecked = sources.map((x) => String(x.last_checked || '')).sort().pop();
-    const html = `
-      <div class="view-header">${backLink(l ? `#list/${l.id}` : '#lists', l ? l.name : 'Lists')}<a class="text-link" href="#item/${esc(id)}/edit">Edit</a></div>
-      <h1 class="${bought ? 'struck' : ''}">${esc(it.name)}</h1>
-      <p class="muted">Added by ${esc(S.nameOf(it.added_by))}${added ? ` · ${esc(added)}` : ''}${bought ? ` · <strong>${boughtLine(it)}</strong>` : ''}</p>
-      ${it.description ? `<p class="description">${esc(it.description)}</p>` : ''}
-      ${best ? `
-        <div class="card ${atTarget ? 'good' : ''}">
-          <span class="small muted-strong">Best price now</span>
-          <span class="big-price">${esc(money(best.current_price))} <span class="at">at ${esc(best.store)}</span></span>
-          ${tl ? `<span class="${atTarget ? 'good-text' : ''}"><strong>${esc(tl)}</strong></span>` : ''}
-        </div>
-        <div class="section-head"><h2 class="section-label">Watching ${sources.length} store${sources.length === 1 ? '' : 's'}</h2>
-          <span class="muted small">${lastChecked ? `Checked ${esc(Dates.label(lastChecked.slice(0, 10), Dates.today()))}` : ''}</span></div>
-        <div class="group">${sources.map((x) => `
-          <div class="group-row">
-            <span class="row-main"><span class="row-title">${esc(x.store)}</span>${x.title ? `<span class="row-sub clamp">${esc(x.title)}</span>` : ''}</span>
-            <span class="row-end">${esc(money(x.current_price))}</span>
-            ${safeUrl(x.url) ? `<a class="open-link inline" href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(x.store)}">Open${ICONS.external}</a>` : ''}
-          </div>`).join('')}</div>
-        <p class="hint">Prices are rechecked weekly starting with the next update, with a price chart and email alerts.</p>`
-        : `<div class="card empty"><strong>${bought ? 'Bought, so prices aren’t watched' : 'Not watching prices'}</strong>
-            ${bought ? '' : `<span class="muted">Find this at several stores and get its best price here.</span><a class="text-link" href="#item/${esc(id)}/edit?find=1">Find prices</a>`}</div>`}
-      ${safeUrl(it.url) ? `<a class="button secondary wide" href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer">Open saved link ${ICONS.external}</a>` : ''}
-      <div class="action-row">
-        ${bought ? `<a class="button secondary wide" href="#bought/${esc(id)}">Edit purchase</a>`
-          : `<button type="button" class="button secondary" data-buynow="${esc(id)}" aria-pressed="${it.on_buy_now === true}">${it.on_buy_now === true ? '★ On Buy now' : '☆ Buy now'}</button>
-             <a class="button" href="#bought/${esc(id)}">Mark bought</a>`}
-      </div>`;
-    function bind(root) { bindItemActions(root); }
-    return { html, bind };
-  }
-
-  // ---------- Add / edit item ----------
+  // ---------- The item page: add, view and edit in one ----------
   function offerKey(o) { return `${o.store}|${o.product_id || o.title || o.url}`.toLowerCase(); }
 
-  function itemForm(id, query) {
+  function itemPage(id, query) {
     const it = id ? S.item(id) : null;
     if (id && !it) return notFound('item');
     const lists = [...S.state.lists].sort((a, b) => a.name.localeCompare(b.name));
     if (!lists.length) {
-      return { html: `<div class="view-header">${backLink('#lists', 'Lists')}</div><h1>Add an item</h1>
-        <div class="card empty"><strong>Make a list first</strong><span class="muted">Items live on a list.</span></div>
-        <a class="button wide" href="#list/new">+ New list</a>` };
+      return { html: `${header('Add an item', { meta: 'Items live on a list. Make a list first.' })}
+        <a class="button wide primary" href="#list/new">+ New list</a>` };
     }
-    const listId = it ? it.list_id : (query.list || '');
-    const l = listId ? S.list(listId) : null;
+    const listId = it ? it.list_id : (query.list && S.list(query.list) ? query.list : lists[0].id);
+    const l = S.list(listId);
+    const me = S.state.me;
+    const others = S.otherUsers();
+    const ours = [me.email].concat(others.map((u) => u.email));
+    const bought = !!(it && it.status === 'bought');
     const configured = !!(S.state.priceSearch || {}).configured;
-    const bought = it && it.status === 'bought';
-    // Offers on screen: currently watched stores first (ticked), then search results.
-    const watched = it ? S.sourcesFor(it.id).map((x) => ({ store: x.store, title: x.title, price: Number(x.current_price), product_id: x.product_id, url: x.url, note: 'Watching now' })) : [];
+
+    // Working copy of the links. price/fresh: a price read or typed here, not yet saved.
+    const links = it ? S.linksFor(it.id).map((x) => ({ id: x.id, url: x.url, store: x.store, track: !!S.linkSource(x.id), saved: true, price: '', fresh: false })) : [];
+    // Stores found by search: the ones watched now first (ticked), then search results.
+    const watched = it ? S.shoppingSourcesFor(it.id).map((x) => ({ store: x.store, title: x.title, price: Number(x.current_price), product_id: x.product_id, url: x.url, note: 'Watching now' })) : [];
     const offerState = { offers: watched.slice(), looser: [], showLooser: false, checked: new Set(watched.map(offerKey)),
       searched: !!watched.length, query: it ? (it.search_query || it.name) : '' };
-    const back = it ? `#item/${it.id}` : (l ? `#list/${l.id}` : '#lists');
-    const canSearch = configured && !bought;
+    const assignee = it ? it.assignee || '' : '';
+    const typedAssignee = assignee && !ours.includes(assignee) ? assignee : '';
+    const whoChips = [{ v: me.email, t: `${me.name || 'Me'} (you)` }].concat(others.map((u) => ({ v: u.email, t: u.name || u.email.split('@')[0] })))
+      .concat([{ v: 'other', t: 'Someone else…' }, { v: '', t: 'Not yet' }]);
+    const pressed = (v) => (v === 'other' ? !!typedAssignee : v === assignee && !typedAssignee);
+    const added = it && it.created_at ? Dates.label(String(it.created_at).slice(0, 10), Dates.today()) : '';
+    const target = it && it.target_price !== '' && it.target_price != null ? String(it.target_price) : '';
+    const openWatch = !!(watched.length || query.find);
 
     const html = `
-      <div class="view-header">${backLink(back, 'Cancel')}${l ? `<span class="muted small">${it ? 'On' : 'Adding to'} <strong>${esc(l.name)}</strong></span>` : ''}</div>
-      <h1>${it ? 'Edit item' : 'Add an item'}</h1>
-      <form class="form" novalidate>
-        <div class="field"><label for="url">Link <span class="optional">(optional)</span></label>
-          <div class="input-with-button">
-            <input id="url" name="url" type="url" inputmode="url" value="${esc(it ? it.url : '')}" placeholder="https://…" autocomplete="off">
-            <button type="button" class="paste" data-paste>Paste link</button>
-          </div>
-          <p class="hint" data-link-status role="status" aria-live="polite"></p>
-        </div>
-        ${field('name', 'Name', it ? it.name : '', { required: true, placeholder: 'e.g. Wooden marble run' })}
-        ${bought ? '<p class="hint">This item is bought, so its prices aren’t watched.</p>' : `
-        <section class="prices" aria-label="Prices at stores">
-          ${configured ? `
-            <div class="search-row">
+      <header class="hdr">
+        <div class="hdr-top"><a class="crumb" href="#list/${esc(listId)}">${it ? '' : 'Adding to '}${l.person_id && S.person(l.person_id) ? `${esc(S.person(l.person_id).name)}<span class="dot" aria-hidden="true">•</span><span class="visually-hidden">, </span>` : ''}${esc(l.name)}</a>
+          <a class="hdr-link" href="#list/${esc(listId)}">${it ? 'Close' : 'Cancel'}</a></div>
+        <h1 class="visually-hidden">${it ? esc(it.name) : 'New item'}</h1>
+        <label class="visually-hidden" for="name">Item name</label>
+        <textarea id="name" class="name-input" rows="1" placeholder="What is it?" autocomplete="off">${esc(it ? it.name : '')}</textarea>
+        ${it ? `<p class="hint">Added by ${esc(who(it.added_by))}${added ? ` · ${esc(added)}` : ''}</p>` : ''}
+      </header>
+      <form class="form body" novalidate>
+        <fieldset><legend>Who’s getting it</legend>
+          <div class="chips">${whoChips.map((c) => `<button type="button" class="chip" data-who="${esc(c.v)}" aria-pressed="${pressed(c.v)}">${esc(c.t)}</button>`).join('')}</div>
+          <div class="field" data-who-other ${typedAssignee ? '' : 'hidden'}><label for="who-other">Their name</label>
+            <input id="who-other" type="text" value="${esc(typedAssignee)}" placeholder="e.g. Grandma" autocomplete="off"></div>
+        </fieldset>
+        ${field('notes', 'Notes', it ? it.description : '', { textarea: true, rows: 3, placeholder: 'Size, color, the exact set…' })}
+      </form>
+      <div class="band" style="margin-top:16px">
+        <label class="r" for="buynow"><span class="r-main"><span class="r-title">On Buy now</span><span class="r-sub">Shortlist it to buy soon</span></span>
+          <span class="switch"><input type="checkbox" role="switch" id="buynow" ${it && it.on_buy_now === true ? 'checked' : ''}><span></span></span></label>
+        <label class="r" for="purchased"><span class="r-main"><span class="r-title">Purchased</span><span class="r-sub">Stays on the list, checked off</span></span>
+          <span class="switch"><input type="checkbox" role="switch" id="purchased" ${bought ? 'checked' : ''}><span></span></span></label>
+        ${bought ? row({ href: `#bought/${it.id}`, title: 'Purchase details', sub: S.purchaseFor(it.id) && S.purchaseFor(it.id).paid_by ? purchasedLine(it) : 'Who paid, price, store (optional)', right: SVG.chev }) : ''}
+      </div>
+      ${section('Links')}
+      <div class="body" style="padding-top:0">
+        <div class="stack" data-links></div>
+        <div class="field"><label for="newlink">+ Add a link</label>
+          <div class="mini-form"><input id="newlink" type="url" inputmode="url" placeholder="Paste a store link" autocomplete="off">
+            <button type="button" class="button secondary slim" data-paste>Paste</button></div>
+          <p class="hint" data-link-status role="status" aria-live="polite"></p></div>
+      </div>
+      ${bought ? '' : `${section('Price watch')}
+      <div class="body" style="padding-top:0">
+        <details class="watchbox" ${openWatch ? 'open' : ''}>
+          <summary><span class="r-main"><span class="r-title">Find it at other stores</span><span class="r-sub" data-usage>${configured ? searchUsageLine() : 'Not set up yet'}</span></span>${SVG.chev}</summary>
+          <div class="watchbox-body">
+            ${configured ? `
               <label for="query" class="small muted-strong">Search stores for</label>
               <textarea id="query" rows="2" autocomplete="off" placeholder="Product name">${esc(offerState.query)}</textarea>
-              <button type="button" class="button secondary wide" data-search>${offerState.searched ? 'Search again' : 'Find prices'}</button>
-            </div>
-            <div data-offers aria-live="polite"></div>
-            <div data-usage>${searchUsageLine()}</div>`
-          : '<p class="hint">Price search isn’t set up yet (it needs a SerpApi key in Script Properties). For now, items are saved as links.</p>'}
-        </section>`}
-        <div data-target-field ${canSearch ? '' : 'hidden'}>
-          ${field('target', 'Target price', it && it.target_price !== '' && it.target_price != null ? String(it.target_price) : '', { inputmode: 'decimal', optional: true, placeholder: '$0.00', hint: 'You’ll see when the best price is at or below this.' })}
+              <button type="button" class="button secondary wide" data-search>${offerState.searched ? 'Search again' : 'Search stores'}</button>
+              <div data-offers aria-live="polite"></div>
+              <p class="hint">Ticked stores join your links in the price watch.</p>`
+            : '<p class="hint">Store search needs a SerpApi key in Script Properties. You can still track prices on your own links.</p>'}
+          </div>
+        </details>
+        <div data-target ${target || openWatch ? '' : 'hidden'}>
+          ${field('target', 'Target price', target, { inputmode: 'decimal', optional: true, placeholder: '$0.00', hint: 'You’ll see when any watched price is at or below this.' })}
         </div>
-        ${field('description', 'Description', it ? it.description : '', { textarea: true, optional: true, placeholder: 'The big set, not the starter kit' })}
-        <div class="field"><label for="list">List</label>
-          <select id="list" name="list">${lists.map((x) => `<option value="${esc(x.id)}" ${x.id === listId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-        </div>
-        <label class="check"><input type="checkbox" id="buynow" ${it && it.on_buy_now === true ? 'checked' : ''}> On Buy now <span class="hint inline">(shortlist it to buy soon)</span></label>
+      </div>`}
+      <div class="body">
         ${formError()}
-        <button class="button wide" type="submit" data-save>Save item</button>
-        <button class="link-button wide" type="button" data-link-only hidden>Save the link only, don’t watch prices</button>
-        ${it ? '<button class="button danger wide" type="button" data-delete>Delete item</button>' : ''}
-      </form>`;
+        <button class="button wide" type="button" data-save>Save item</button>
+        <div class="field-row"><label for="list">On list</label>
+          <select id="list">${lists.map((x) => `<option value="${esc(x.id)}" ${x.id === listId ? 'selected' : ''}>${listName(x, { plain: true })}</option>`).join('')}</select></div>
+        ${it ? '<button class="link-button wide danger-link" type="button" data-delete>Delete item</button>' : ''}
+      </div>`;
 
     function bind(root) {
-      const form = root.querySelector('form');
-      const offersEl = root.querySelector('[data-offers]');
-      const queryEl = root.querySelector('#query');
-      const searchBtn = root.querySelector('[data-search]');
-      const saveBtn = root.querySelector('[data-save]');
-      const linkOnly = root.querySelector('[data-link-only]');
-      const linkStatus = root.querySelector('[data-link-status]');
-      // Names and search words filled in from a link can be replaced by better ones, until the user types their own.
+      const $ = (sel) => root.querySelector(sel);
+      const nameEl = $('#name');
+      const queryEl = $('#query');
+      const offersEl = $('[data-offers]');
+      const searchBtn = $('[data-search]');
+      const linksEl = $('[data-links]');
+      const linkStatus = $('[data-link-status]');
+      const targetBox = $('[data-target]');
       let nameIsAuto = !it, queryIsAuto = !it;
-      let lookupFor = '';
+      let whoValue = typedAssignee ? 'other' : assignee;
+      // The name box grows to fit long product names; Enter doesn't add a line.
+      const fit = () => { nameEl.style.height = 'auto'; nameEl.style.height = `${nameEl.scrollHeight + 2}px`; };
+      nameEl.addEventListener('input', fit);
+      nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+      requestAnimationFrame(fit);
 
-      function setName(v) { if (v && (nameIsAuto || !form.name.value.trim())) { form.name.value = v; nameIsAuto = true; } }
+      function setName(v) { if (v && (nameIsAuto || !nameEl.value.trim())) { nameEl.value = v; nameIsAuto = true; fit(); } }
       function setQuery(v) { if (queryEl && v && (queryIsAuto || !queryEl.value.trim())) { queryEl.value = v; queryIsAuto = true; } }
 
-      async function useLink(raw) {
-        const url = (raw || '').trim();
-        if (!/^https?:\/\/\S+$/i.test(url) || url === lookupFor) return;
-        lookupFor = url;
-        const fromAddress = Links.nameFromUrl(url);
-        setName(fromAddress); setQuery(form.name.value.trim());
-        linkStatus.textContent = 'Reading the link…';
+      // ----- who's getting it -----
+      root.querySelectorAll('[data-who]').forEach((b) => b.addEventListener('click', () => {
+        whoValue = b.dataset.who;
+        root.querySelectorAll('[data-who]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        const other = $('[data-who-other]');
+        other.hidden = whoValue !== 'other';
+        if (!other.hidden) $('#who-other').focus();
+      }));
+
+      // ----- links -----
+      function priceInfo(k) {
+        if (k.fresh) return { price: k.price, note: k.price_note === 'entered' ? 'typed in' : 'from the page just now' };
+        const src = k.saved ? S.linkSource(k.id) : null;
+        if (src && Number(src.current_price) > 0) {
+          return { price: src.current_price, note: [src.price_note === 'entered' ? 'typed in' : 'price on this page', checkedWhen(src.last_checked)].filter(Boolean).join(' · ') };
+        }
+        return { price: '', note: '' };
+      }
+
+      function linkCard(k, n) {
+        const url = safeUrl(k.url);
+        const info = priceInfo(k);
+        const showTyping = k.track && (!info.price || k.typing);
+        return `<div class="lnk" data-link="${n}">
+          <div class="lnk-top"><span class="lnk-main"><span class="lnk-store">${esc(k.store || 'Link')}</span><span class="lnk-url">${esc(shortUrl(k.url))}</span></span>
+            ${url ? `<a class="lnk-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(k.store || 'link')}">Open${ICONS.external}</a>` : ''}
+            <button type="button" class="lnk-remove" data-remove aria-label="Remove the ${esc(k.store || '')} link">×</button></div>
+          ${bought ? '' : `<label class="r"><span class="r-main"><span class="r-title">Track price</span></span>
+            <span class="switch"><input type="checkbox" role="switch" data-track ${k.track ? 'checked' : ''} aria-label="Track the price at ${esc(k.store || 'this link')}"><span></span></span></label>
+          ${k.track ? `<div class="lnk-price">
+            ${info.price ? `<div class="lnk-price-row"><span class="big">${esc(money(info.price))}<small>${esc(info.note)}</small></span>
+              <button type="button" class="button secondary slim" data-check>Check price</button></div>`
+              : `<div class="lnk-price-row"><span class="r-sub" style="flex:1">${k.checking ? 'Checking the page…' : 'No price yet.'}</span>
+              <button type="button" class="button secondary slim" data-check ${k.checking ? 'disabled' : ''}>Check price</button></div>`}
+            ${k.msg ? `<p class="hint" role="status">${esc(k.msg)}</p>` : ''}
+            ${showTyping ? `<div class="mini-form"><label class="visually-hidden" for="typed-${n}">Price you see</label>
+              <input id="typed-${n}" inputmode="decimal" placeholder="Type the price, like 42.99" data-typed autocomplete="off">
+              <button type="button" class="button secondary slim" data-settyped>Use it</button></div>`
+              : '<button type="button" class="link-button" data-typeit style="align-self:flex-start;padding:0">Type the price instead</button>'}
+          </div>` : ''}`}
+        </div>`;
+      }
+
+      function anyTracking() { return links.some((k) => k.track) || offerState.checked.size > 0; }
+      function updateTarget() { if (targetBox && anyTracking()) targetBox.hidden = false; }
+
+      function drawLinks() {
+        linksEl.innerHTML = links.length ? links.map(linkCard).join('') : '<p class="hint" style="margin:0">No links yet. Paste one from a store’s page.</p>';
+        linksEl.querySelectorAll('[data-link]').forEach((card) => {
+          const k = links[Number(card.dataset.link)];
+          card.querySelector('[data-remove]').addEventListener('click', () => { links.splice(links.indexOf(k), 1); drawLinks(); });
+          const track = card.querySelector('[data-track]');
+          if (track) track.addEventListener('change', () => {
+            k.track = track.checked; k.msg = '';
+            drawLinks(); updateTarget();
+            if (k.track && !priceInfo(k).price) checkPrice(k);
+          });
+          const chk = card.querySelector('[data-check]');
+          if (chk) chk.addEventListener('click', () => checkPrice(k));
+          const typeit = card.querySelector('[data-typeit]');
+          if (typeit) typeit.addEventListener('click', () => { k.typing = true; drawLinks(); const t = linksEl.querySelector(`[data-link="${links.indexOf(k)}"] [data-typed]`); if (t) t.focus(); });
+          const typed = card.querySelector('[data-typed]');
+          const use = card.querySelector('[data-settyped]');
+          if (use) {
+            const apply = () => setTyped(k, typed.value.trim());
+            use.addEventListener('click', apply);
+            typed.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+          }
+        });
+      }
+
+      async function checkPrice(k) {
+        k.checking = true; k.msg = ''; drawLinks();
         try {
-          const d = await S.lookupLink(url);
-          if (lookupFor !== url) return; // a newer link was pasted meanwhile
-          const better = d.title || (!fromAddress && d.finalUrl ? Links.nameFromUrl(d.finalUrl) : '');
-          if (better) { setName(better); setQuery(better); }
-          linkStatus.textContent = d.title ? `Found: ${d.title}` : better || fromAddress
-            ? 'The store didn’t share its page title, so the name comes from the link. Check it reads right.'
-            : 'Couldn’t read this link. Type the product name.';
+          if (k.saved && !k.urlChanged) {
+            const d = await S.checkLinkPrice(k.id);
+            k.fresh = false;
+            k.msg = d.found ? '' : 'The store didn’t share its price. Type the price you see.';
+            if (!d.found) k.typing = true;
+          } else {
+            const d = await S.lookupLink(k.url);
+            if (d.price) Object.assign(k, { price: d.price, price_note: 'page', fresh: true });
+            else { k.msg = 'The store didn’t share its price. Type the price you see.'; k.typing = true; }
+          }
         } catch (e) {
-          linkStatus.textContent = fromAddress ? 'Name taken from the link. Check it reads right.' : 'Couldn’t read this link. Type the product name.';
+          k.msg = `Couldn’t check: ${e.message}`;
+        }
+        k.checking = false; drawLinks();
+      }
+
+      async function setTyped(k, raw) {
+        if (!MONEY_RE.test(raw) || !(toNumber(raw) > 0)) { k.msg = 'Type an amount like 42.99'; drawLinks(); return; }
+        const price = toNumber(raw);
+        k.typing = false; k.msg = '';
+        if (k.saved && !k.urlChanged) {
+          Object.assign(k, { price, price_note: 'entered', fresh: true });
+          drawLinks();
+          try { await S.setLinkPrice(k.id, price); k.fresh = false; } catch (e) { k.msg = `Couldn’t save the price: ${e.message}`; }
+          drawLinks();
+        } else {
+          Object.assign(k, { price, price_note: 'entered', fresh: true });
+          drawLinks();
         }
       }
 
-      function updateButtons() {
-        const n = offerState.checked.size;
-        saveBtn.textContent = n ? `Save and watch ${n} store${n === 1 ? '' : 's'}` : 'Save item';
-        if (linkOnly) linkOnly.hidden = !(n && offerState.searched);
-        if (searchBtn) searchBtn.textContent = offerState.searched ? 'Search again' : 'Find prices';
+      let lookupFor = '';
+      async function addLink(raw) {
+        const m = String(raw || '').match(/https?:\/\/\S+/);
+        if (!m) { linkStatus.textContent = 'That doesn’t look like a link. It should start with https://'; return; }
+        const url = m[0];
+        if (links.some((k) => k.url === url)) { linkStatus.textContent = 'That link is already here.'; $('#newlink').value = ''; return; }
+        const store = Links.storeOf(url);
+        const k = { id: S.uuid(), url, store: store ? store.name : '', track: false, saved: false, price: '', fresh: false };
+        links.push(k);
+        $('#newlink').value = '';
+        drawLinks();
+        const fromAddress = Links.nameFromUrl(url);
+        setName(fromAddress); setQuery(nameEl.value.trim());
+        lookupFor = url;
+        linkStatus.textContent = 'Reading the link…';
+        try {
+          const d = await S.lookupLink(url);
+          if (d.finalUrl && d.finalUrl !== url) { const st = Links.storeOf(d.finalUrl); if (st) k.store = st.name; }
+          if (d.price) Object.assign(k, { price: d.price, price_note: 'page', fresh: true });
+          const better = d.title || (!fromAddress && d.finalUrl ? Links.nameFromUrl(d.finalUrl) : '');
+          if (better) { setName(better); setQuery(better); }
+          if (lookupFor === url) {
+            linkStatus.textContent = d.title ? `Found: ${d.title}${d.price ? ` · ${money(d.price)}` : ''}` : better || fromAddress
+              ? 'The store didn’t share its page title, so the name comes from the link. Check it reads right.'
+              : 'Couldn’t read this link. Type the product name.';
+          }
+        } catch (e) {
+          if (lookupFor === url) linkStatus.textContent = fromAddress ? 'Name taken from the link. Check it reads right.' : 'Couldn’t read this link. Type the product name.';
+        }
+        drawLinks();
       }
 
+      $('[data-paste]').addEventListener('click', async () => {
+        try {
+          const text = (await navigator.clipboard.readText()).trim();
+          if (!/https?:\/\//.test(text)) { linkStatus.textContent = 'There’s no link on the clipboard. Copy one first.'; return; }
+          addLink(text);
+        } catch (e) {
+          linkStatus.textContent = 'Couldn’t read the clipboard. Tap the box and paste instead.';
+          $('#newlink').focus();
+        }
+      });
+      const newlink = $('#newlink');
+      newlink.addEventListener('paste', () => setTimeout(() => { if (newlink.value.trim()) addLink(newlink.value); }, 0));
+      newlink.addEventListener('change', () => { if (newlink.value.trim()) addLink(newlink.value); });
+      newlink.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (newlink.value.trim()) addLink(newlink.value); } });
+      nameEl.addEventListener('input', () => { nameIsAuto = false; if (queryEl && (queryIsAuto || !queryEl.value.trim())) { setQuery(nameEl.value.trim()); queryIsAuto = true; } });
+
+      // ----- store search -----
       function offerRow(o, n) {
         return `
-              <label class="group-row offer">
+              <label class="r offer">
                 <input type="checkbox" data-offer="${n}" ${offerState.checked.has(offerKey(o)) ? 'checked' : ''}>
-                <span class="row-main"><span class="row-title">${esc(o.store)}${o.yourLink ? ' <span class="badge">Your link</span>' : ''}</span>
-                  <span class="row-sub clamp">${esc([o.note, o.title].filter(Boolean).join(' · '))}</span></span>
-                <span class="row-end">${esc(money(o.price))}${o.old_price ? `<span class="was">was ${esc(money(o.old_price))}</span>` : ''}</span>
+                <span class="r-main"><span class="r-title">${esc(o.store)}${o.yourLink ? ' <span class="badge">Your link</span>' : ''}</span>
+                  <span class="r-sub clamp">${esc([o.note, o.title].filter(Boolean).join(' · '))}</span></span>
+                <span class="r-end">${esc(money(o.price))}${o.old_price ? `<span class="was">was ${esc(money(o.old_price))}</span>` : ''}</span>
               </label>`;
       }
-
       function drawOffers() {
-        if (!offersEl) { updateButtons(); return; }
-        if (!offerState.searched) { offersEl.innerHTML = ''; updateButtons(); return; }
+        if (!offersEl) return;
+        if (searchBtn) searchBtn.textContent = offerState.searched ? 'Search again' : 'Search stores';
+        if (!offerState.searched) { offersEl.innerHTML = ''; return; }
         const shown = offerState.showLooser ? offerState.offers.concat(offerState.looser) : offerState.offers;
         offersEl.innerHTML = (shown.length ? `
           <fieldset class="offers"><legend class="small muted-strong">Choose stores to watch</legend>
-            <div class="group">${shown.map(offerRow).join('')}</div>
+            <div class="band" style="border:1px solid var(--line);border-radius:14px;overflow:hidden">${shown.map(offerRow).join('')}</div>
           </fieldset>`
-          : '<div class="card empty"><span class="muted">No close matches at stores. Try different search words, or save the link only.</span></div>')
+          : '<p class="hint">No close matches at stores. Try different search words.</p>')
           + (offerState.looser.length && !offerState.showLooser
-            ? `<button type="button" class="link-button" data-looser>Show ${offerState.looser.length} looser match${offerState.looser.length === 1 ? '' : 'es'}</button>` : '');
+            ? `<button type="button" class="link-button" data-looser>Show ${plural(offerState.looser.length, 'looser match', 'looser matches')}</button>` : '');
         offersEl.querySelectorAll('[data-offer]').forEach((cb) => cb.addEventListener('change', () => {
           const o = shown[Number(cb.dataset.offer)];
           if (cb.checked) offerState.checked.add(offerKey(o)); else offerState.checked.delete(offerKey(o));
-          updateButtons();
+          updateTarget();
         }));
         const more = offersEl.querySelector('[data-looser]');
         if (more) more.addEventListener('click', () => { offerState.showLooser = true; drawOffers(); });
-        updateButtons();
       }
 
       async function runSearch() {
-        const q = (queryEl.value || form.name.value).trim();
-        if (!q) { showError(root, 'Add a name or a link first, then find prices.'); form.name.focus(); return; }
+        const q = (queryEl.value || nameEl.value).trim();
+        if (!q) { showError(root, 'Add a name or a link first, then search stores.'); nameEl.focus(); return; }
         showError(root, '');
-        offersEl.innerHTML = '<div class="card" role="status"><strong>Searching stores…</strong></div>';
+        offersEl.innerHTML = '<p class="hint" role="status"><strong>Searching stores…</strong></p>';
         searchBtn.disabled = true;
         try {
           const d = await S.searchPrices(q);
           const keep = offerState.offers.concat(offerState.looser).filter((o) => offerState.checked.has(offerKey(o)));
           const seen = new Set(keep.map(offerKey));
-          const ranked = Links.rankOffers(d.offers.filter((o) => !seen.has(offerKey(o))), q, form.url.value.trim(), offerKey);
+          const ranked = Links.rankOffers(d.offers.filter((o) => !seen.has(offerKey(o))), q, links.length ? links[0].url : '', offerKey);
           offerState.offers = keep.concat(ranked.offers);
           offerState.looser = ranked.looser;
           offerState.showLooser = false;
-          if (!keep.length) ranked.suggested.forEach((k) => offerState.checked.add(k));
+          // A store that's already one of our links is watched there; don't tick it twice.
+          const ourStores = links.filter((k) => k.track && k.store).map((k) => String(k.store).toLowerCase());
+          const ours = (key) => ourStores.some((st) => key.split('|')[0].startsWith(st));
+          if (!keep.length) ranked.suggested.forEach((k) => { if (!ours(k)) offerState.checked.add(k); });
           offerState.searched = true;
           offerState.query = d.query;
           queryEl.value = d.query;
-          const usage = root.querySelector('[data-usage]');
+          const usage = $('[data-usage]');
           if (usage) usage.innerHTML = searchUsageLine();
         } catch (e) {
           offersEl.innerHTML = '';
           showError(root, e.message);
         }
         searchBtn.disabled = false;
-        drawOffers();
+        drawOffers(); updateTarget();
       }
-
-      root.querySelector('[data-paste]').addEventListener('click', async () => {
-        try {
-          const text = (await navigator.clipboard.readText()).trim();
-          const m = text.match(/https?:\/\/\S+/);
-          if (!m) { showError(root, 'There’s no link on the clipboard. Copy one first.'); return; }
-          form.url.value = m[0];
-          showError(root, '');
-          useLink(m[0]);
-        } catch (e) {
-          showError(root, 'Couldn’t read the clipboard. Tap the link box and paste instead.');
-          form.url.focus();
-        }
-      });
-      form.url.addEventListener('change', () => useLink(form.url.value));
-      form.url.addEventListener('paste', () => setTimeout(() => useLink(form.url.value), 0));
-      form.name.addEventListener('input', () => { nameIsAuto = false; if (queryIsAuto || !queryEl || !queryEl.value.trim()) { setQuery(form.name.value.trim()); queryIsAuto = true; } });
       if (queryEl) {
         queryEl.addEventListener('input', () => { queryIsAuto = false; });
         queryEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
       }
       if (searchBtn) searchBtn.addEventListener('click', runSearch);
 
-      function save(watchStores) {
-        const url = form.url.value.trim();
-        const name = form.name.value.trim();
-        if (url && !/^https?:\/\/\S+$/i.test(url)) { showError(root, 'The link should start with http:// or https://'); return; }
-        if (!name) { showError(root, 'Please give the item a name.'); form.name.focus(); return; }
-        const target = form.target ? form.target.value.trim() : '';
-        if (target && !/^\$?\s*[\d,]+(\.\d{1,2})?$/.test(target)) { showError(root, 'Target price should be an amount like 38 or 38.50'); form.target.focus(); return; }
-        const fields = { list_id: form.list.value, name, url, description: form.description.value.trim(),
-          on_buy_now: form.querySelector('#buynow').checked, target_price: target };
+      // ----- save / delete -----
+      $('[data-save]').addEventListener('click', () => {
+        const name = nameEl.value.trim();
+        if (!name) { showError(root, 'Please give the item a name.'); nameEl.focus(); return; }
+        let who = whoValue;
+        if (who === 'other') who = $('#who-other').value.trim();
+        const targetEl = $('#target');
+        const target = targetEl ? targetEl.value.trim() : '';
+        if (target && !MONEY_RE.test(target)) { showError(root, 'Target price should be an amount like 38 or 38.50'); targetEl.focus(); return; }
+        const newList = $('#list').value;
+        const fields = { list_id: newList, name, description: $('#notes').value.trim(), assignee: who,
+          on_buy_now: $('#buynow').checked, target_price: target,
+          links: links.map((k) => ({ id: k.id, url: k.url, store: k.store, track: !!k.track && !bought,
+            price: k.fresh ? k.price : '', price_note: k.price_note || 'page' })) };
         if (!bought && (offerState.searched || watched.length)) {
-          fields.sources = watchStores ? offerState.offers.concat(offerState.looser).filter((o) => offerState.checked.has(offerKey(o)))
-            .map((o) => ({ store: o.store, title: o.title, price: o.price, product_id: o.product_id, url: o.url })) : [];
+          fields.sources = offerState.offers.concat(offerState.looser).filter((o) => offerState.checked.has(offerKey(o)))
+            .map((o) => ({ store: o.store, title: o.title, price: o.price, product_id: o.product_id, url: o.url }));
           fields.search_query = offerState.query;
         }
+        const wantBought = $('#purchased').checked;
         Promise.resolve(S.saveItem(Object.assign({}, it || {}, fields))).then((r) => {
-          if (!it) toast(`Added to ${S.list(fields.list_id).name}.`);
-          location.hash = `#item/${r.id}`;
+          if (wantBought && !bought) {
+            S.markBought(r.id, quickPurchase(r, newList));
+          } else if (!wantBought && bought) {
+            S.unmarkBought(r.id);
+          }
+          if (!it) toast(`Added to ${S.list(newList).name}.`);
+          location.hash = `#list/${newList}`;
         });
-      }
-
-      form.addEventListener('submit', (e) => { e.preventDefault(); save(true); });
-      if (linkOnly) linkOnly.addEventListener('click', () => save(false));
-      const del = root.querySelector('[data-delete]');
+      });
+      $('#purchased').addEventListener('change', (e) => {
+        if (e.target.checked || !bought) return;
+        const pur = S.purchaseFor(it.id);
+        if (pur && (pur.paid_by || pur.price_paid !== '' || pur.store) &&
+            !confirm(`Mark “${it.name}” as not purchased? Its purchase details will be cleared when you save.`)) e.target.checked = true;
+      });
+      const del = $('[data-delete]');
       if (del) del.addEventListener('click', async () => {
         const backTo = it.list_id;
         const undo = await S.deleteItem(it.id);
@@ -781,7 +918,9 @@
         location.hash = `#list/${backTo}`;
       });
 
+      drawLinks();
       drawOffers();
+      if (!it) nameEl.focus();
       if (query.find && searchBtn) runSearch();
     }
     return { html, bind };
@@ -793,47 +932,35 @@
     const data = S.state;
     const cards = Occasions.upcoming(data, today, 2);
     const groups = Occasions.buyNowGroups(data, today);
-    const html = `
-      <div class="view-header"><h1>Buy now</h1></div>
-      <p class="muted">Your shortlist from every list.</p>
-      ${cards.length ? `<div class="countdowns">${cards.map((c, n) => `
-        <div class="countdown ${n === 0 ? 'first' : ''}">
+    const countdowns = cards.length ? `<div class="countdowns">${cards.map((c) => `
+        <div class="countdown">
           <span class="countdown-when">${esc(Dates.countdown(c.days).replace(/^in /, 'In '))}</span>
           <span class="countdown-title">${esc(c.title)}</span>
           <span class="countdown-sub">${esc(Dates.label(c.ymd, today))} · ${c.toBuy || c.bought ? `${c.toBuy} to buy${c.bought ? ` · ${c.bought} done` : ''}` : 'nothing shortlisted'}</span>
-        </div>`).join('')}</div>` : ''}
-      ${groups.length ? groups.map((g) => `
-        <section class="occasion" aria-label="${esc(g.title)}">
-          <div class="section-head"><h2 class="section-label">${esc(g.title)}${g.ymd ? ` · ${esc(Dates.label(g.ymd, today))}` : ''}</h2>
-            <span class="muted small">${g.days !== null && g.days < 0 ? 'Passed' : g.days !== null ? esc(Dates.countdown(g.days)) : ''}</span></div>
-          <div class="group">${g.items.map(({ item, list, bought }) => `
-            <div class="group-row buy-row ${bought ? 'is-bought' : ''}">
-              <a class="row-main" href="#item/${esc(item.id)}">
-                <span class="row-title">${esc(item.name)}</span>
-                <span class="row-sub">${bought ? boughtLine(item) : `${priceLine(item)} · ${esc(list.name)}`}</span>
-              </a>
-              ${bought ? '<span class="done-label">Done</span>' : `<a class="pill-toggle" href="#bought/${esc(item.id)}?from=buy">Bought</a>`}
-            </div>`).join('')}</div>
-          ${g.spent ? `<p class="hint right">Spent so far: ${esc(money(g.spent))}</p>` : ''}
-        </section>`).join('')
-        : `<div class="card empty"><strong>Nothing shortlisted yet</strong>
-            <span class="muted">Open a list and tap “☆ Buy now” on the items you want to buy soon.</span></div>
-           <a class="button secondary wide" href="#lists">Go to your lists</a>`}`;
-    return { html };
+        </div>`).join('')}</div>` : '';
+    const html = header('Buy now', { meta: 'Your shortlist from every list', extra: countdowns })
+      + (groups.length ? groups.map((g) => section(`${esc(g.title)}${g.ymd ? ` · ${esc(Dates.label(g.ymd, today))}` : ''}`,
+        g.spent ? `<span class="sec-end">Spent ${esc(money(g.spent))}</span>` : (g.days !== null && g.days < 0 ? '<span class="sec-end">Passed</span>' : ''))
+        + band(g.items.map(({ item, list, bought }) => row({ href: `#item/${item.id}`, title: esc(item.name), struck: bought,
+          sub: statusLine(item, { prefix: listName(list, { plain: true }), showUnassigned: true }),
+          right: (bought ? '' : starButton(item)) + tickButton(item) })))).join('')
+        : section('Nothing shortlisted yet') + band([], 'Open a list and tap the star on the items you want to buy soon.')
+          + '<a class="button secondary wide primary" href="#lists">Go to your lists</a>');
+    return { html, bind: bindRowActions };
   }
 
+  // ---------- Ideas ----------
   function ideasTab() {
     const me = S.state.me || {};
-    const html = `
-      <div class="view-header"><h1>Ideas</h1></div>
-      <p class="muted">Ask for gift ideas for a person, a list, or just to brainstorm.</p>
-      <div class="card empty"><strong>Coming later</strong><span class="muted">Gift ideas arrive in a later update.</span></div>
-      <h2 class="section-label">Account</h2>
-      <div class="card"><span>Signed in as <strong>${esc(me.name || '')}</strong> (${esc(me.email || '')})</span>
-        <span class="muted small">${Auth.mode === 'device' ? 'This phone is set up with a setup link.' : 'Signed in with Google.'}</span>
-        <button class="link-button" type="button" data-action="signout">${esc(Auth.signOutLabel)}</button></div>`;
+    const html = header('Ideas', { meta: 'Ask when you want some' })
+      + section('Ask for ideas')
+      + band([], 'Coming in a later update: ideas for a person, a list, or just brainstorming.')
+      + section('Account')
+      + `<div class="band"><div class="r"><span class="r-main"><span class="r-title">${esc(me.name || '')}</span>
+          <span class="r-sub">${esc(me.email || '')} · ${Auth.mode === 'device' ? 'This phone is set up with a setup link.' : 'Signed in with Google.'}</span></span></div>
+        <div class="r"><button class="link-button" type="button" data-action="signout">${esc(Auth.signOutLabel)}</button></div></div>`;
     return { html };
   }
 
-  window.Views = { resetListFilter, itemView, listsTab, personView, personForm, dateForm, listForm, listView, itemForm, boughtForm, buyTab, ideasTab };
+  window.Views = { listsTab, personView, personForm, dateForm, listForm, listView, itemPage, boughtForm, buyTab, ideasTab };
 })();

@@ -17,7 +17,8 @@ const backend = createBackend(undefined, Object.assign({ APP_URL: `http://localh
   process.env.NO_SERP ? {} : { SERPAPI_KEY: 'dev-fake-key' }));
 // Sample product pages for trying "paste a link" locally (link lookups never leave this machine).
 backend.fakePages['https://www.target.com/p/hape-quadrilla-wooden-marble-run-construction/-/A-14209318'] = { status: 200,
-  body: '<script type="application/ld+json">{"@type":"Product","name":"Hape Quadrilla Wooden Marble Run Construction"}</script><title>x : Target</title>' };
+  body: '<script type="application/ld+json">{"@type":"Product","name":"Hape Quadrilla Wooden Marble Run Construction","offers":{"@type":"Offer","price":"42.99"}}</script><title>x : Target</title>' };
+// The Amazon sample below shares no price, so "type the price" can be tried.
 backend.fakePages['https://a.co/d/demo123'] = { status: 301, headers: { Location: 'https://www.amazon.com/dp/B00B1GFWHI' } };
 backend.fakePages['https://www.amazon.com/dp/B00B1GFWHI'] = { status: 200, body: '<title>Amazon.com: Hape Quadrilla Wooden Marble Run : Toys &amp; Games</title>' };
 // Add a loosely related result to every search, to show "looser matches".

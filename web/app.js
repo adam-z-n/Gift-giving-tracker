@@ -9,7 +9,8 @@
 
   // ---------- routing ----------
   // #buy  #lists  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
-  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id  #item/:id/edit?find=1  #bought/:itemId?from=buy|list
+  // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id (add, view and edit in one; ?find=1 searches stores)
+  // #bought/:itemId?from=buy|list (purchase details)
   function route() {
     const raw = location.hash.replace(/^#/, '') || 'buy';
     const [path, qs] = raw.split('?');
@@ -25,7 +26,7 @@
 
   // Forms aren't redrawn when data changes in the background, so typing isn't lost.
   const FORMS = new Set(['person/new', 'person/edit', 'date/new', 'date/edit', 'list/new', 'list/edit', 'item/new', 'item/edit']);
-  function isForm(r) { return r.kind === 'bought' || FORMS.has(`${r.kind}/${r.isNew ? 'new' : r.sub}`); }
+  function isForm(r) { return r.kind === 'bought' || r.kind === 'item' || FORMS.has(`${r.kind}/${r.isNew ? 'new' : r.sub}`); }
 
   function viewFor(r) {
     const V = Views;
@@ -35,20 +36,21 @@
       case 'person': return r.isNew || r.sub === 'edit' ? V.personForm(r.id, r.query) : V.personView(r.id);
       case 'date': return V.dateForm(r.id, r.query);
       case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
-      case 'item': return r.isNew || r.sub === 'edit' ? V.itemForm(r.id, r.query) : V.itemView(r.id);
+      case 'item': return V.itemPage(r.id, r.query);
       case 'bought': return V.boughtForm(r.id, r.query);
       default: return V.listsTab();
     }
   }
 
   let lastKey = null;
+  let showingLoading = false;
   function render() {
     const r = route();
+    showingLoading = !Store.state.loaded;
     if (!Store.state.loaded) {
       viewEl.innerHTML = '<div class="card" role="status"><strong>Loading your lists…</strong></div>';
       return;
     }
-    if (r.key !== lastKey && r.kind === 'list' && !r.isNew && !r.sub) Views.resetListFilter();
     const v = viewFor(r);
     const scroll = r.key === lastKey ? window.scrollY : 0;
     viewEl.innerHTML = v.html;
@@ -64,7 +66,8 @@
 
   Store.subscribe(() => {
     statusEl.textContent = Store.isSaving() ? 'Saving…' : '';
-    if (!isForm(route())) render();
+    // A form opened before the data arrived still needs drawing once.
+    if (!isForm(route()) || showingLoading) render();
   });
 
   // ---------- loading & refreshing ----------

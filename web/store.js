@@ -2,10 +2,13 @@
 // Changes appear on screen at once and save in the background; if a save fails,
 // the user is told and the data is reloaded from the server.
 (function () {
-  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [], purchases: [], sources: [],
+  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [], purchases: [], sources: [], links: [],
     priceSearch: { configured: false, used: 0, limit: 250 } };
   const listeners = new Set();
   let pending = 0;
+  // Saves of an item still on their way, so a purchase right after a save reaches the server second.
+  const itemSaves = new Map();
+  const afterItemSave = (id) => itemSaves.get(id) || Promise.resolve();
   const noop = () => {};
 
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
@@ -56,10 +59,17 @@
   const itemsIn = (listId) => state.items.filter((i) => i.list_id === listId);
   const isMine = (row) => !!row && !!state.me && row.owner_email === state.me.email;
   const purchaseFor = (itemId) => state.purchases.find((p) => p.item_id === itemId) || null;
+  const priced = (x) => Number(x.current_price) > 0;
+  /** Every watched price for an item (stores found by search and our own links), cheapest first; unpriced last. */
   const sourcesFor = (itemId) => state.sources.filter((x) => x.item_id === itemId)
-    .sort((a, b) => Number(a.current_price) - Number(b.current_price));
-  /** The cheapest watched store for an item, or null. */
-  const bestSource = (itemId) => sourcesFor(itemId)[0] || null;
+    .sort((a, b) => (priced(b) - priced(a)) || Number(a.current_price) - Number(b.current_price));
+  /** The cheapest watched price for an item, or null. */
+  const bestSource = (itemId) => sourcesFor(itemId).filter(priced)[0] || null;
+  const linksFor = (itemId) => state.links.filter((l) => l.item_id === itemId)
+    .sort((a, b) => Number(a.position) - Number(b.position));
+  /** The price watch on one of our links, or null. */
+  const linkSource = (linkId) => state.sources.find((x) => x.link_id === linkId && x.kind === 'page') || null;
+  const shoppingSourcesFor = (itemId) => sourcesFor(itemId).filter((x) => x.kind !== 'page');
   const otherUsers = () => state.users.filter((u) => state.me && u.email !== state.me.email);
 
   /** A display name for an email; text that isn't an email (someone else's name) is shown as is. */
@@ -114,6 +124,7 @@
     const itemIds = state.items.filter((i) => listIds.includes(i.list_id)).map((i) => i.id);
     drop('purchases', (p) => itemIds.includes(p.item_id));
     drop('sources', (x) => itemIds.includes(x.item_id));
+    drop('links', (x) => itemIds.includes(x.item_id));
     drop('items', (i) => listIds.includes(i.list_id));
     drop('lists', (l) => l.person_id === id);
     drop('dates', (d) => d.person_id === id);
@@ -168,6 +179,7 @@
     const itemIds = itemsIn(id).map((i) => i.id);
     drop('purchases', (p) => itemIds.includes(p.item_id));
     drop('sources', (x) => itemIds.includes(x.item_id));
+    drop('links', (x) => itemIds.includes(x.item_id));
     drop('items', (i) => i.list_id === id);
     drop('lists', (l) => l.id === id);
     emit();
@@ -175,36 +187,59 @@
   }
 
   /**
-   * fields may include sources: the store offers to watch ([{ store, title, price, product_id, url }]).
-   * Leaving sources out keeps the watched stores as they are.
+   * fields may include links (all of the item's links, in order: [{ id, url, store, track, price?, price_note? }])
+   * and sources (the stores found by search to watch: [{ store, title, price, product_id, url }]).
+   * Leaving either out keeps it as it is. Returns the item row at once; `saved` resolves when the server confirms.
    */
   async function saveItem(fields) {
     const isNew = !fields.id;
     const row = Object.assign({}, fields, { id: fields.id || uuid() });
     if (isNew) Object.assign(row, { added_by: state.me.email, created_at: new Date().toISOString(), status: 'open' });
     const payload = Object.assign({}, row);
-    delete row.sources;
+    delete row.sources; delete row.links;
+    if (Array.isArray(fields.links)) {
+      drop('links', (l) => l.item_id === row.id);
+      fields.links.forEach((l, n) => state.links.push({ id: l.id, item_id: row.id, url: l.url, store: l.store, position: n }));
+      row.url = fields.links.length ? fields.links[0].url : '';
+      const kept = new Set(fields.links.filter((l) => l.track).map((l) => l.id));
+      drop('sources', (x) => x.item_id === row.id && x.kind === 'page' && !kept.has(x.link_id));
+    }
     if (Array.isArray(fields.sources)) {
       // Show the chosen stores right away; the server's rows replace these.
-      const keep = sourcesFor(row.id);
-      drop('sources', (x) => x.item_id === row.id);
+      const keep = shoppingSourcesFor(row.id);
+      drop('sources', (x) => x.item_id === row.id && x.kind !== 'page');
       fields.sources.forEach((o) => {
         const old = keep.find((k) => k.store === o.store && (k.product_id || k.title) === (o.product_id || o.title));
-        state.sources.push(old || { id: uuid(), item_id: row.id, store: o.store, title: o.title, url: o.url, product_id: o.product_id,
+        state.sources.push(old || { id: uuid(), item_id: row.id, kind: 'shopping', store: o.store, title: o.title, url: o.url, product_id: o.product_id,
           current_price: o.price, lowest_price: o.price, first_price: o.price, last_checked: new Date().toISOString() });
       });
-      row.watch = fields.sources.length > 0 && row.status !== 'bought';
     }
     upsert('items', row); emit();
-    commit('saveItem', payload, (d) => {
+    const saving = commit('saveItem', payload, (d) => {
       upsert('items', d.item);
       if (d.sources) { drop('sources', (x) => x.item_id === row.id); d.sources.forEach((x) => state.sources.push(x)); }
+      if (d.links) { drop('links', (x) => x.item_id === row.id); d.links.forEach((x) => state.links.push(x)); }
       emit();
-    }).catch(noop);
+    }).catch(noop).finally(() => { if (itemSaves.get(row.id) === saving) itemSaves.delete(row.id); });
+    itemSaves.set(row.id, saving);
     return row;
   }
 
-  /** Reads a link's product name on the server (no searches used). Returns { title, finalUrl }. */
+  /** Reads the price on one of our saved links again. Returns { found, price, source }. Not optimistic. */
+  async function checkLinkPrice(linkId) {
+    const d = await Api.call('checkLinkPrice', { link_id: linkId });
+    if (d.source) { upsert('sources', d.source); emit(); }
+    return d;
+  }
+
+  /** Sets a saved link's price by hand. */
+  async function setLinkPrice(linkId, price) {
+    const d = await Api.call('setLinkPrice', { link_id: linkId, price });
+    upsert('sources', d.source); emit();
+    return d.source;
+  }
+
+  /** Reads a link's product name and price on the server (no searches used). Returns { title, finalUrl, price }. */
   function lookupLink(url) { return Api.call('lookupLink', { url }); }
 
   /** Runs a store search. Not optimistic: waits for the server. */
@@ -218,12 +253,17 @@
   /** Deletes an item and returns an undo function that puts it back. */
   async function deleteItem(id) {
     const old = item(id);
-    const oldSources = sourcesFor(id).map((x) => ({ store: x.store, title: x.title, price: x.current_price, product_id: x.product_id, url: x.url }));
+    const oldSources = shoppingSourcesFor(id).map((x) => ({ store: x.store, title: x.title, price: x.current_price, product_id: x.product_id, url: x.url }));
+    const oldLinks = linksFor(id).map((l) => {
+      const src = linkSource(l.id);
+      return { id: l.id, url: l.url, store: l.store, track: !!src, price: src && priced(src) ? src.current_price : '', price_note: src ? src.price_note : '' };
+    });
     drop('purchases', (p) => p.item_id === id);
     drop('sources', (x) => x.item_id === id);
+    drop('links', (x) => x.item_id === id);
     drop('items', (i) => i.id === id); emit();
     commit('deleteItem', { id }).catch(noop);
-    return () => saveItem(Object.assign({}, old, { status: 'open' }, oldSources.length ? { sources: oldSources } : {}));
+    return () => saveItem(Object.assign({}, old, { status: 'open', links: oldLinks }, oldSources.length ? { sources: oldSources } : {}));
   }
 
   function setBuyNow(id, on) {
@@ -233,7 +273,7 @@
     commit('setBuyNow', { id, on }, (d) => { upsert('items', d.item); emit(); }).catch(noop);
   }
 
-  /** fields: { paid_by, price_paid, store, going_to, gift_from, purchased_at } */
+  /** fields: { paid_by, price_paid, store, going_to, gift_from, purchased_at }, all optional (a quick purchase sends none). */
   function markBought(itemId, fields) {
     const it = item(itemId);
     if (!it) return;
@@ -243,27 +283,31 @@
     drop('purchases', (p) => p.item_id === itemId);
     state.purchases.push(row);
     Object.assign(it, { status: 'bought', watch: false });
+    if (row.paid_by === undefined) row.paid_by = '';
     emit();
-    commit('markBought', Object.assign({}, fields, { id: row.id, item_id: itemId }), (d) => {
+    afterItemSave(itemId).then(() => commit('markBought', Object.assign({}, fields, { id: row.id, item_id: itemId }), (d) => {
       drop('purchases', (p) => p.item_id === itemId);
       state.purchases.push(d.purchase);
       upsert('items', d.item); emit();
-    }).catch(noop);
+    })).catch(noop);
   }
 
   function unmarkBought(itemId) {
     const it = item(itemId);
     if (!it) return;
     drop('purchases', (p) => p.item_id === itemId);
-    it.status = 'open'; emit();
-    commit('unmarkBought', { item_id: itemId }, (d) => { upsert('items', d.item); emit(); }).catch(noop);
+    it.status = 'open';
+    it.watch = state.sources.some((x) => x.item_id === itemId);
+    emit();
+    afterItemSave(itemId).then(() => commit('unmarkBought', { item_id: itemId }, (d) => { upsert('items', d.item); emit(); })).catch(noop);
   }
 
   window.Store = {
     state, subscribe, load, uuid,
     isSaving: () => pending > 0,
     person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
-    purchaseFor, otherUsers, sourcesFor, bestSource, searchPrices, lookupLink,
+    purchaseFor, otherUsers, sourcesFor, bestSource, linksFor, linkSource, shoppingSourcesFor, searchPrices, lookupLink,
+    checkLinkPrice, setLinkPrice,
     savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem,
     setBuyNow, markBought, unmarkBought
   };
