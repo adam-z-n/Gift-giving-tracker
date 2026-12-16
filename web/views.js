@@ -156,30 +156,39 @@
   }
   function dateBits(d) {
     if (!d) return [];
-    return [esc(Dates.label(d.ymd, Dates.today())), d.days >= 0 ? esc(Dates.countdown(d.days)) : ''].filter(Boolean);
+    return [`${d.running ? `Next: ${esc(d.label || 'date')} ` : ''}${esc(Dates.label(d.ymd, Dates.today()))}`, d.days >= 0 ? esc(Dates.countdown(d.days)) : ''].filter(Boolean);
   }
 
-  // ---------- Lists tab ----------
+  // ---------- Lists tab: every list, soonest date first ----------
   function listsTab() {
-    const people = [...S.state.people].sort((a, b) => a.name.localeCompare(b.name));
     const lists = [...S.state.lists].sort((a, b) => {
       const da = S.listDate(a), db = S.listDate(b);
       const ka = da && da.days >= 0 ? da.days : 1e9, kb = db && db.days >= 0 ? db.days : 1e9;
-      return ka - kb || a.name.localeCompare(b.name);
+      return ka - kb || listName(a, { plain: true }).localeCompare(listName(b, { plain: true }));
     });
+    const html = header('Lists', { meta: plural(lists.length, 'list'), right: '<a class="hdr-link" href="#list/new">+ New list</a>' })
+      + section('Soonest first')
+      + band(lists.map((l) => row({ href: `#list/${l.id}`, title: listName(l),
+        sub: dateBits(S.listDate(l)).concat(listCounts(l)).join(' · '), right: sharingWord(l) + SVG.chev })),
+      'A list can be for a person (like a birthday) or for anything (like teacher gifts).');
+    return { html };
+  }
+
+  // ---------- People tab: shared, then only me, each A to Z ----------
+  function peopleTab() {
+    const people = [...S.state.people].sort((a, b) => a.name.localeCompare(b.name));
     const personSub = (p) => {
       const next = S.personNextDate(p.id);
       const n = S.listsFor(p.id).length;
       return [next ? `Next: ${esc(next.label || 'date')} ${esc(Dates.label(next.ymd, Dates.today()))}` : 'No dates yet', plural(n, 'list')].join(' · ');
     };
-    const html = header('Lists', { meta: `${plural(people.length, 'person', 'people')} · ${plural(lists.length, 'list')}` })
-      + section('People', '<a href="#person/new">+ Add person</a>')
-      + band(people.map((p) => row({ href: `#person/${p.id}`, title: esc(p.name), sub: personSub(p), right: sharingWord(p) + SVG.chev })),
-        'Add the people you buy for, with their birthdays and what they like.')
-      + section('All lists', '<a href="#list/new">+ New list</a>')
-      + band(lists.map((l) => row({ href: `#list/${l.id}`, title: listName(l),
-        sub: dateBits(S.listDate(l)).concat(listCounts(l)).join(' · '), right: sharingWord(l) + SVG.chev })),
-      'A list can be for a person (like a birthday) or for anything (like teacher gifts).');
+    const personRow = (p) => row({ href: `#person/${p.id}`, title: esc(p.name), sub: personSub(p), right: SVG.chev });
+    const shared = people.filter((p) => p.visibility === 'shared');
+    const mine = people.filter((p) => p.visibility !== 'shared');
+    const html = header('People', { meta: plural(people.length, 'person', 'people'), right: '<a class="hdr-link" href="#person/new">+ Add person</a>' })
+      + section(`Shared · ${shared.length}`)
+      + band(shared.map(personRow), people.length ? 'No shared people yet.' : 'Add the people you buy for, with their birthdays and what they like.')
+      + (mine.length ? section(`Only me · ${mine.length}`) + band(mine.map(personRow)) : '');
     return { html };
   }
 
@@ -219,7 +228,7 @@
     const v = p || { name: '', likes: '', sizes: '', has: '', avoid: '', visibility: 'shared' };
     const canShare = !p || S.isMine(p);
     const html = `
-      ${formHeader(p ? `Edit ${p.name}` : 'Add a person', p ? `#person/${p.id}` : (query.then === 'list' ? '#list/new' : '#lists'))}
+      ${formHeader(p ? `Edit ${p.name}` : 'Add a person', p ? `#person/${p.id}` : (query.then === 'list' ? '#list/new' : '#people'))}
       <form class="form body" novalidate>
         ${field('name', 'Name', v.name, { required: true, placeholder: 'e.g. Grandma' })}
         ${field('likes', 'Likes', v.likes, { textarea: true, optional: true, placeholder: 'Building, space, sports' })}
@@ -256,13 +265,16 @@
         if (!confirm(`Delete ${p.name}? This also deletes their ${parts.join(', ')}. This can’t be undone.`)) return;
         S.deletePerson(p.id).catch(() => {});
         toast(`${p.name} deleted.`);
-        location.hash = '#lists';
+        location.hash = '#people';
       });
     }
     return { html, bind };
   }
 
   // ---------- Date form ----------
+  // Quick picks for a date's name. md: a fixed month-day the date is set to.
+  const DATE_SUGGESTIONS = [{ label: 'Birthday' }, { label: 'Anniversary' }, { label: 'Graduation' },
+    { label: 'Christmas', md: '12-25' }, { label: 'Chrismukkah', md: '12-01' }, { label: 'Hanukkah', md: '12-01' }];
   function dateForm(id, query) {
     const d = id ? S.date(id) : null;
     if (id && !d) return notFound('date');
@@ -275,7 +287,7 @@
       <form class="form body" novalidate>
         ${field('label', 'What’s the date?', v.label, { required: true, placeholder: 'e.g. Birthday' })}
         <div class="chips" role="group" aria-label="Suggestions">
-          ${['Birthday', 'Anniversary', 'Graduation', 'Name day'].map((s) => `<button type="button" class="chip" data-label="${s}">${s}</button>`).join('')}
+          ${DATE_SUGGESTIONS.map((x) => `<button type="button" class="chip" data-label="${x.label}" data-md="${x.md || ''}">${x.label}</button>`).join('')}
         </div>
         ${field('date', 'Date', v.date, { type: 'date', required: true })}
         <fieldset class="radios"><legend>Repeats</legend>
@@ -291,6 +303,11 @@
       const form = root.querySelector('form');
       root.querySelectorAll('[data-label]').forEach((b) => b.addEventListener('click', () => {
         form.label.value = b.dataset.label;
+        // Holidays fill in their date (this year's) and repeat every year.
+        if (b.dataset.md) {
+          form.date.value = `${Dates.today().slice(0, 4)}-${b.dataset.md}`;
+          form.querySelector('[value=yearly]').checked = true;
+        }
         if (b.dataset.label === 'Graduation') form.querySelector('[value=once]').checked = true;
       }));
       form.addEventListener('submit', (e) => {
@@ -322,7 +339,7 @@
     const key = id || `new:${query.person || ''}`;
     if (!listDraft || listDraft.key !== key) {
       listDraft = { key, name: l ? l.name : '', person_id: l ? l.person_id : (query.person || ''),
-        choice: l ? (l.date_id ? `date:${l.date_id}` : (l.date ? 'custom' : 'none')) : null,
+        choice: l ? (l.date_id === 'all' ? 'all' : l.date_id ? `date:${l.date_id}` : (l.date ? 'custom' : 'none')) : null,
         custom: { date: l && !l.date_id ? l.date : '', label: l && !l.date_id ? l.date_label : '', yearly: false },
         visibility: l ? l.visibility : null };
     }
@@ -331,6 +348,8 @@
     const pDates = p ? S.datesFor(p.id) : [];
     if (!dr.choice) dr.choice = pDates.length ? `date:${pDates[0].id}` : 'none';
     if (dr.choice.startsWith('date:') && !pDates.some((x) => `date:${x.id}` === dr.choice)) dr.choice = 'none';
+    if (dr.choice === 'all' && !pDates.length) dr.choice = 'none';
+    const pNext = p ? S.personNextDate(p.id) : null;
     const personPrivate = p && p.visibility === 'private';
     const shared = personPrivate ? false : (dr.visibility ? dr.visibility === 'shared' : (p ? p.visibility === 'shared' : true));
     const canChangeSharing = !l || S.isMine(l);
@@ -348,6 +367,9 @@
           </div>
         </fieldset>
         <fieldset class="radios"><legend>${p ? `Date · use one of ${esc(p.name)}’s dates` : 'Date'}</legend>
+          ${pDates.length ? `<label><input type="radio" name="choice" value="all" ${dr.choice === 'all' ? 'checked' : ''}>
+            <span class="radio-main">Whichever date is next<span class="hint" style="display:block;font-weight:400">One running list for all of ${esc(p.name)}’s dates</span></span>
+            ${pNext ? `<span class="radio-end">${esc(Dates.label(pNext.ymd, Dates.today()))}</span>` : ''}</label>` : ''}
           ${pDates.map((x) => `<label><input type="radio" name="choice" value="date:${esc(x.id)}" ${dr.choice === `date:${x.id}` ? 'checked' : ''}>
             <span class="radio-main">${esc(x.label)}</span><span class="radio-end">${esc(Dates.label(Dates.nextOccurrence(x.date, x.repeats, Dates.today()), Dates.today()))}</span></label>`).join('')}
           <label><input type="radio" name="choice" value="custom" ${dr.choice === 'custom' ? 'checked' : ''}><span class="radio-main">${p ? 'A different date' : 'Pick a date'}</span></label>
@@ -395,7 +417,8 @@
         const visibility = personPrivate ? 'private' : (dr.visibility || (shared ? 'shared' : 'private'));
         const payload = { name, person_id: dr.person_id || '', visibility };
         if (l) Object.assign(payload, { id: l.id });
-        if (dr.choice && dr.choice.startsWith('date:')) payload.date_id = dr.choice.slice(5);
+        if (dr.choice === 'all') payload.date_id = 'all';
+        else if (dr.choice && dr.choice.startsWith('date:')) payload.date_id = dr.choice.slice(5);
         else if (dr.choice === 'custom') {
           if (!Dates.parse(dr.custom.date)) { showError(root, 'Please pick a date, or choose “No date”.'); return; }
           if (p) {
@@ -434,7 +457,8 @@
     const getting = all.filter((i) => i.status !== 'bought' && i.assignee);
     const bought = all.filter((i) => i.status === 'bought');
     const title = (p ? `<a href="#person/${esc(p.id)}">${esc(p.name)}</a> <span class="dot" aria-hidden="true">•</span><span class="visually-hidden">, </span> ` : '') + esc(l.name);
-    const when = d ? `${esc(Dates.label(d.ymd, Dates.today()))}${d.days >= 0 ? ` · <strong>${esc(Dates.countdown(d.days))}</strong>` : ''}` : 'No date';
+    const when = d ? `${d.running ? `Next: ${esc(d.label || 'date')}, ` : ''}${esc(Dates.label(d.ymd, Dates.today()))}${d.days >= 0 ? ` · <strong>${esc(Dates.countdown(d.days))}</strong>` : ''}`
+      : l.date_id === 'all' ? 'No upcoming dates' : 'No date';
     const itemRow = (i) => row({ href: `#item/${i.id}`, title: esc(i.name), sub: statusLine(i),
       right: (i.status === 'bought' ? '' : starButton(i)) + tickButton(i) });
     const html = header(title, { meta: `${when} · ${l.visibility === 'shared' ? 'Shared' : 'Only me'}`,
@@ -962,5 +986,5 @@
     return { html };
   }
 
-  window.Views = { listsTab, personView, personForm, dateForm, listForm, listView, itemPage, boughtForm, buyTab, ideasTab };
+  window.Views = { listsTab, peopleTab, personView, personForm, dateForm, listForm, listView, itemPage, boughtForm, buyTab, ideasTab };
 })();

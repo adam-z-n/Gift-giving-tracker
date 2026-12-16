@@ -436,7 +436,11 @@ function cleanPurchase_(p, todayYmd) {
  * is { email, name }, and returns plain data. Sharing is checked on every call.
  */
 
-function loadAll_() {
+/** Reads every data tab. opts.noHistory skips PriceHistory, which grows the most and isn't needed to open the app. */
+/** Lists.date_id for a running list that follows all of its person's dates. */
+var ALL_DATES = 'all';
+
+function loadAll_(opts) {
   return {
     People: readAll_('People'),
     Dates: readAll_('Dates'),
@@ -444,7 +448,7 @@ function loadAll_() {
     Items: readAll_('Items'),
     Purchases: readAll_('Purchases'),
     Sources: readAll_('Sources'),
-    PriceHistory: readAll_('PriceHistory'),
+    PriceHistory: opts && opts.noHistory ? [] : readAll_('PriceHistory'),
     Links: readAll_('Links')
   };
 }
@@ -591,7 +595,7 @@ var DATA_ACTIONS = {
   /** Everything the signed-in user can see, in one call. */
   bootstrap: function (payload, user) {
     var users = recordUser_(user);
-    var v = visibleData_(loadAll_(), user.email);
+    var v = visibleData_(loadAll_({ noHistory: true }), user.email);
     return {
       me: { email: user.email, name: user.name },
       users: users,
@@ -696,6 +700,10 @@ var DATA_ACTIONS = {
       var created = insert_('Dates', Object.assign({ person_id: person.id }, nd), user.email);
       fields.date_id = created.id;
       fields.date_label = nd.label;
+    } else if (l.date_id === ALL_DATES && person) {
+      // A running list: it follows whichever of the person's dates comes next.
+      fields.date_id = ALL_DATES;
+      fields.date_label = '';
     } else if (l.date_id && person) {
       var linked = db.Dates.filter(function (d) { return d.id === l.date_id && d.person_id === person.id; })[0];
       if (!linked) throw new AppError('invalid', 'That date isn’t on ' + person.name + '’s profile.');

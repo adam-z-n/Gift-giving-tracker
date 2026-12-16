@@ -216,3 +216,14 @@ test('bad purchase input gets a readable error', () => {
   assert.match(call(A, 'markBought', { item_id: item.id, paid_by: 'x'.repeat(81) }).error.message, /Who paid/);
   assert.match(call(A, 'markBought', { item_id: item.id, paid_by: 'x', price_paid: 'lots' }).error.message, /amount/);
 });
+
+test('a running list can follow all of its person\'s dates', () => {
+  const { call } = createBackend();
+  const kid = ok(call(A, 'savePerson', { name: 'Our kid', visibility: 'shared' })).person;
+  const list = ok(call(A, 'saveList', { name: 'Ideas', person_id: kid.id, date_id: 'all', visibility: 'shared' })).list;
+  assert.strictEqual(list.date_id, 'all');
+  assert.strictEqual(ok(call(B, 'bootstrap')).lists[0].date_id, 'all');
+  // Without a person there are no dates to follow.
+  const loose = ok(call(A, 'saveList', { name: 'Loose', date_id: 'all', visibility: 'shared' })).list;
+  assert.strictEqual(loose.date_id, '');
+});

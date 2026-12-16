@@ -54,6 +54,7 @@ README.md       setup and update steps, written for a non-developer
 - **Users:** two people. Each person and each list is either **Shared** (both can see and edit it) or **Only me** (the creator only). Decided in Phase 2: a list for an "Only me" person is always "Only me"; anyone who can see something can edit or delete it, but only its owner can change its sharing; deleting a list or person asks first and deletes what's inside, and deleting an item offers Undo; names shown are Google first names.
 - **People (profiles):** a name, any number of **dates** (each yearly, like a birthday, or one-time, like a graduation), likes, sizes, things they already have, and things to avoid. A profile can be shared or not.
 - **Lists:** a list is either **for a person** or **not tied to anyone** (ad hoc, like "Teacher gifts"). A list can have one date, or none. When you create a list for a person, the app offers that person's dates. Picking "a different date" also saves it to their profile.
+  - **Running list:** a list for a person can instead follow **whichever of their dates is next** (`Lists.date_id = 'all'`). It shows and groups on Buy now under that next date. Its purchases stay on Buy now until the first of the person's dates after they were bought.
 - **Items:** a name, a description, a link, an optional target price, who added it, and the stores being watched. **No product photos for now.**
   - **Link only, not watched** is allowed: a saved link with no price tracking.
 - **Adding items:** type a name or paste a link. There's a **Paste link** button. No iOS share-sheet integration: iOS doesn't let web apps receive shares. Copy and paste only for now.
@@ -102,7 +103,9 @@ Visibility rule, enforced on the server: a row is readable and editable only by 
 
 ## 4. Screens
 
-These come from the approved design mockups; the "New look" decisions in §2 update screens 1–8. Bottom tabs, in this order: **Buy now**, **Lists**, **Ideas**.
+These come from the approved design mockups; the "New look" decisions in §2 update screens 1–8. Bottom tabs, in this order: **Buy now**, **Lists**, **People**, **Ideas**.
+- **Lists tab:** every list, soonest date first, with "+ New list" in the header.
+- **People tab:** **Shared** then **Only me**, each A to Z, with "+ Add person" in the header.
 
 1. **Buy now:** countdown cards for the next two occasions, then the shortlisted items grouped by occasion. Each shows its best price and store, and a "down $X" note if the price dropped. Each has a "Bought" button. Items already bought appear crossed out.
 2. **Lists:** a **People** section (each person with their next date and a Shared or Only me label, plus "+ Add person") and an **All lists** section (each list with its person or "No person", date, idea count and sharing label, plus "+ New list"). No "Add item" button here: items are added from inside a list.
@@ -120,6 +123,7 @@ These come from the approved design mockups; the "New look" decisions in §2 upd
 - **Apps Script:** keep the weekly job inside the 6-minute execution limit. Process items in batches and save progress so it can resume.
 - **Speed:** Apps Script calls take about 1–3 seconds. Update the screen right away (an optimistic update) and save in the background. Load each screen's data in one call where possible.
 - **Sync:** no real-time updates. Refresh when the app opens, when it comes back to the foreground, on pull-to-refresh, and when switching tabs (at most every 30 seconds).
+- **Opening fast:** the phone keeps a copy of the last data (`giftlist.cache.v1` in `localStorage`, updated after every change, cleared on sign-out). On opening, the app shows it at once with "Updating…" and refreshes in the background. `bootstrap` skips reading PriceHistory.
 - **Accessibility:** use real buttons, links and labels. Text must meet 4.5:1 contrast. Never show a status by color alone; also put it in words, like "down $8".
 
 ## 6. Build phases

@@ -8,7 +8,7 @@
   const statusEl = $('#status');
 
   // ---------- routing ----------
-  // #buy  #lists  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
+  // #buy  #lists  #people  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
   // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id (add, view and edit in one; ?find=1 searches stores)
   // #bought/:itemId?from=buy|list (purchase details)
   function route() {
@@ -21,6 +21,7 @@
 
   function tabFor(kind) {
     if (kind === 'bought') return route().query.from === 'buy' ? 'buy' : 'lists';
+    if (['person', 'date', 'people'].includes(kind)) return 'people';
     return ['buy', 'ideas'].includes(kind) ? kind : 'lists';
   }
 
@@ -33,6 +34,7 @@
     switch (r.kind) {
       case 'buy': return V.buyTab();
       case 'ideas': return V.ideasTab();
+      case 'people': return V.peopleTab();
       case 'person': return r.isNew || r.sub === 'edit' ? V.personForm(r.id, r.query) : V.personView(r.id);
       case 'date': return V.dateForm(r.id, r.query);
       case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
@@ -65,7 +67,7 @@
   }
 
   Store.subscribe(() => {
-    statusEl.textContent = Store.isSaving() ? 'Saving…' : '';
+    statusEl.textContent = Store.isSaving() ? 'Saving…' : (Store.isRefreshing() && Store.state.loaded ? 'Updating…' : '');
     // A form opened before the data arrived still needs drawing once.
     if (!isForm(route()) || showingLoading) render();
   });
@@ -134,8 +136,10 @@
   function showApp() {
     signinEl.hidden = true;
     appEl.hidden = false;
+    // Show last time's lists at once, then bring them up to date.
+    const cached = !Store.state.loaded && Store.loadCached(Auth.email());
     render();
-    refresh(false);
+    refresh(cached || Store.state.loaded);
   }
 
   function showSignin(message) {
@@ -146,7 +150,7 @@
 
   function onAuthChange() {
     if (Auth.currentToken()) showApp();
-    else { Store.state.loaded = false; showSignin(); }
+    else { Store.state.loaded = false; Store.clearCache(); showSignin(); }
   }
 
   document.addEventListener('click', (e) => {
@@ -161,7 +165,7 @@
     render();
     // Switching tabs picks up the other person's changes, at most every 30 seconds.
     const r = route();
-    if (['buy', 'lists', 'ideas'].includes(r.kind) && Date.now() - loadedAt > 30000 && !Store.isSaving()) refresh(true);
+    if (['buy', 'lists', 'people', 'ideas'].includes(r.kind) && Date.now() - loadedAt > 30000 && !Store.isSaving()) refresh(true);
   });
 
   document.addEventListener('visibilitychange', () => {
