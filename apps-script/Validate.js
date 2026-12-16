@@ -70,7 +70,27 @@ function cleanItem_(i) {
   if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
   if (i.target_price !== undefined) out.target_price = money_(i.target_price, 'Target price');
   if (i.search_query !== undefined) out.search_query = text_(i.search_query, 'Search', 120, false);
+  if (i.assignee !== undefined) out.assignee = text_(i.assignee, 'Who’s getting it', 80, false);
   return out;
+}
+
+/** One of an item's links. price (optional) is a price read from its page or typed in. */
+function cleanLink_(l) {
+  var url = url_(l.url);
+  if (!url) throw new AppError('invalid', 'Each link should start with http:// or https://');
+  var price = money_(l.price, 'Price');
+  return {
+    id: isUuidLike_(l.id) ? l.id : '',
+    url: url,
+    store: text_(l.store, 'Store', 80, false),
+    track: l.track === true,
+    price: price > 0 ? price : '',
+    price_note: l.price_note === 'entered' ? 'entered' : 'page'
+  };
+}
+
+function isUuidLike_(s) {
+  return typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 }
 
 /** A store offer chosen for watching. */
@@ -100,7 +120,7 @@ function money_(v, label) {
  */
 function cleanPurchase_(p, todayYmd) {
   return {
-    paid_by: text_(p.paid_by, 'Who paid', 80, true),
+    paid_by: text_(p.paid_by, 'Who paid', 80, false),
     price_paid: money_(p.price_paid, 'Price paid'),
     store: text_(p.store, 'Store', 80, false),
     going_to: text_(p.going_to, 'Going to', 80, false),

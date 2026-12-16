@@ -44,7 +44,8 @@ function visibleData_(db, email) {
   var sources = (db.Sources || []).filter(function (s) { return !!seenItems[s.item_id]; });
   var seenSources = indexById_(sources);
   var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory };
+  var links = (db.Links || []).filter(function (l) { return !!seenItems[l.item_id]; });
+  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
 }
 
 /**

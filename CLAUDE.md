@@ -13,7 +13,7 @@ This file is the project brief. Read it fully before planning or writing code. W
 | Front end | Static site on **GitHub Pages** | Plain HTML/CSS/JS (or a light build step if clearly worth it). Installable as a PWA (manifest + icons) so it can be added to the iPhone home screen. Mobile-first, ~390px wide. |
 | Back end | **Google Apps Script** web app | One script project, bound to or opening the data spreadsheet. Exposes a small JSON API (`doGet` / `doPost`). Also runs timed jobs and sends email. |
 | Data | **Google Sheet** | One spreadsheet, one tab per table (see §3). |
-| Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never scrape retailer pages for prices. The one exception, agreed with Adam: `lookupLink` reads a pasted link's page **title** once (cached 24h) to get the exact product name. |
+| Store search + price checks | **SerpApi**, Google Shopping engine | Free plan: 250 searches/month. One search returns offers from many stores. Never scrape retailer pages for prices found by search. The exceptions, agreed with Adam, are only for links we paste ourselves: `lookupLink` reads the page **title** and published price once (cached 24h), and a link with **Track price** on has its page price read again on **Check price** (and weekly, from Phase 5). |
 | Gift ideas | An LLM API called from Apps Script | **Decided:** Anthropic Claude API, key in Script Properties. |
 | Alerts | Email via Apps Script `MailApp` | No push notifications. |
 | Apps Script deploys | **clasp**, from this repo | Script source lives in the repo, not only in the online editor. |
@@ -72,6 +72,14 @@ README.md       setup and update steps, written for a non-developer
 - **Alerts:** when a watched price drops below the target, email **everyone who can view that list**. For a shared list that's both people; for an "Only me" list, just the owner.
 - **Buy now:** each item has an **On Buy now** toggle. The Buy now tab shows those items from every list, grouped by occasion. At the top it shows the next upcoming dates (list dates and profile dates) with countdowns.
   - Decided in Phase 3: the countdown cards show the next two dates even if nothing is shortlisted for them. Groups go soonest first, then "Anytime" (lists with no date), then occasions already passed. Bought items stay crossed out until their occasion passes ("Anytime" ones for 30 days), and always stay in the list's Bought filter. "Spent so far" counts only what we paid (paid_by is one of our emails), not gifts someone else paid for. The logic is in `web/occasions.js`, with tests.
+- **Links and link prices (decided after Phase 4, `apps-script/LinkLookup.js`):**
+  - An item has any number of links (Links tab, in order). `Items.url` mirrors the first one. Version 5 moved each old link into Links automatically.
+  - Each link can **Track price**: a Sources row with `kind = 'page'` and `link_id`. The price comes from the page (JSON-LD offers, `product:price:amount` / `og:price:amount`, `itemprop=price`, Target's own data), from **Check price** (`checkLinkPrice`), or typed in (`setLinkPrice`, `price_note = 'entered'`) when the store hides it.
+  - Stores found by search are `kind = 'shopping'`. `replaceSources_` only touches those; `replaceLinks_` only touches page sources. Store search stays at 1 search (no immersive product search).
+- **New look (decided after Phase 4):** every screen has a tinted header (`.hdr`), section labels (`.sec`) and full-width row bands (`.band`, `.r`). A list's title is "Kid • List" with the kid linking to their profile, and no back button.
+  - A list groups items into **Ideas** (not assigned), **Someone's getting it** and **Purchased**. Rows show the name, the status, a price-watch tag only when watched, a small Buy now star, and a round check that marks it purchased in one tap (no payer recorded, no undo popup; undoing asks first only if details were added).
+  - **Who's getting it** (`Items.assignee`): one of our emails, a typed name, or blank. It's the starting value for "who paid" and "gift from" in purchase details.
+  - **One item page** (`#item/new?list=` and `#item/:id`) for adding, viewing and editing: name, who's getting it, notes (`description`), Buy now and Purchased switches, Purchase details (optional), links, a collapsed **Price watch** (store search and target price), then Save item, On list, Delete item.
 - **Marking bought:** record **who paid** (you, partner, someone else), price paid, store, **going to** (default: the list's person) and **gift from** (default: both of you; editable, for example when you buy something for Grandma to give). Marking an item bought stops its price checks. "Not bought after all" clears the purchase. `paid_by` holds an email for us, or the typed name for someone else.
 - **Ideas:** only when the user asks. The user picks **a person**, **a list**, or **just brainstorming** (no person or list), types what they're shopping for, and gets a few suggestions, each with a short reason and a rough price. Any idea can be saved to a list.
 - **Style:** warm and plain. Cream background, dark ink text, a clay accent, Nunito headings, Nunito Sans body text. Large touch targets (at least 44px). It may be restyled later.
@@ -83,8 +91,9 @@ Every row has an `id` (a UUID), `created_at`, `updated_at`, and `created_by` (an
 - **People:** id, name, likes, sizes, has, avoid, visibility (`shared` | `private`), owner_email
 - **Dates:** id, person_id, label, date, repeats (`yearly` | `once`)
 - **Lists:** id, name, person_id (blank = ad hoc), date, date_label, visibility, owner_email, archived
-- **Items:** id, list_id, name, description, url, target_price, watch (`true` | `false`), on_buy_now, status (`open` | `bought`), added_by
-- **Sources:** id, item_id, store, url, product_id (the SerpApi id, so re-checks hit the same product), current_price, lowest_price, last_checked
+- **Items:** id, list_id, name, description, url, target_price, watch (`true` | `false`), on_buy_now, status (`open` | `bought`), added_by, search_query, assignee
+- **Links:** id, item_id, url, store, position
+- **Sources:** id, item_id, store, url, product_id (the SerpApi id, so re-checks hit the same product), current_price, lowest_price, last_checked, title, first_price, kind (`shopping` | `page`), link_id, price_note
 - **PriceHistory:** id, source_id, price, checked_at
 - **Purchases:** id, item_id, paid_by, price_paid, store, going_to, gift_from, purchased_at
 - **Settings:** key, value (for example allowed_emails, serpapi_calls_this_month, alert_log)
@@ -93,7 +102,7 @@ Visibility rule, enforced on the server: a row is readable and editable only by 
 
 ## 4. Screens
 
-These come from the approved design mockups. Bottom tabs, in this order: **Buy now**, **Lists**, **Ideas**.
+These come from the approved design mockups; the "New look" decisions in §2 update screens 1–8. Bottom tabs, in this order: **Buy now**, **Lists**, **Ideas**.
 
 1. **Buy now:** countdown cards for the next two occasions, then the shortlisted items grouped by occasion. Each shows its best price and store, and a "down $X" note if the price dropped. Each has a "Bought" button. Items already bought appear crossed out.
 2. **Lists:** a **People** section (each person with their next date and a Shared or Only me label, plus "+ Add person") and an **All lists** section (each list with its person or "No person", date, idea count and sharing label, plus "+ New list"). No "Add item" button here: items are added from inside a list.
