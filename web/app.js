@@ -65,7 +65,7 @@
   }
 
   Store.subscribe(() => {
-    statusEl.textContent = Store.isSaving() ? 'Saving…' : '';
+    statusEl.textContent = Store.isSaving() ? 'Saving…' : (Store.isRefreshing() && Store.state.loaded ? 'Updating…' : '');
     // A form opened before the data arrived still needs drawing once.
     if (!isForm(route()) || showingLoading) render();
   });
@@ -134,8 +134,10 @@
   function showApp() {
     signinEl.hidden = true;
     appEl.hidden = false;
+    // Show last time's lists at once, then bring them up to date.
+    const cached = !Store.state.loaded && Store.loadCached(Auth.email());
     render();
-    refresh(false);
+    refresh(cached || Store.state.loaded);
   }
 
   function showSignin(message) {
@@ -146,7 +148,7 @@
 
   function onAuthChange() {
     if (Auth.currentToken()) showApp();
-    else { Store.state.loaded = false; showSignin(); }
+    else { Store.state.loaded = false; Store.clearCache(); showSignin(); }
   }
 
   document.addEventListener('click', (e) => {

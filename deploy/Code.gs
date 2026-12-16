@@ -436,7 +436,8 @@ function cleanPurchase_(p, todayYmd) {
  * is { email, name }, and returns plain data. Sharing is checked on every call.
  */
 
-function loadAll_() {
+/** Reads every data tab. opts.noHistory skips PriceHistory, which grows the most and isn't needed to open the app. */
+function loadAll_(opts) {
   return {
     People: readAll_('People'),
     Dates: readAll_('Dates'),
@@ -444,7 +445,7 @@ function loadAll_() {
     Items: readAll_('Items'),
     Purchases: readAll_('Purchases'),
     Sources: readAll_('Sources'),
-    PriceHistory: readAll_('PriceHistory'),
+    PriceHistory: opts && opts.noHistory ? [] : readAll_('PriceHistory'),
     Links: readAll_('Links')
   };
 }
@@ -591,7 +592,7 @@ var DATA_ACTIONS = {
   /** Everything the signed-in user can see, in one call. */
   bootstrap: function (payload, user) {
     var users = recordUser_(user);
-    var v = visibleData_(loadAll_(), user.email);
+    var v = visibleData_(loadAll_({ noHistory: true }), user.email);
     return {
       me: { email: user.email, name: user.name },
       users: users,

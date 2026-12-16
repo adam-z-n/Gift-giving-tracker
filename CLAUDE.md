@@ -120,6 +120,7 @@ These come from the approved design mockups; the "New look" decisions in §2 upd
 - **Apps Script:** keep the weekly job inside the 6-minute execution limit. Process items in batches and save progress so it can resume.
 - **Speed:** Apps Script calls take about 1–3 seconds. Update the screen right away (an optimistic update) and save in the background. Load each screen's data in one call where possible.
 - **Sync:** no real-time updates. Refresh when the app opens, when it comes back to the foreground, on pull-to-refresh, and when switching tabs (at most every 30 seconds).
+- **Opening fast:** the phone keeps a copy of the last data (`giftlist.cache.v1` in `localStorage`, updated after every change, cleared on sign-out). On opening, the app shows it at once with "Updating…" and refreshes in the background. `bootstrap` skips reading PriceHistory.
 - **Accessibility:** use real buttons, links and labels. Text must meet 4.5:1 contrast. Never show a status by color alone; also put it in words, like "down $8".
 
 ## 6. Build phases

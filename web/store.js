@@ -6,6 +6,10 @@
     priceSearch: { configured: false, used: 0, limit: 250 } };
   const listeners = new Set();
   let pending = 0;
+  let refreshing = false;
+  // The last data loaded is kept on the phone, so the app can show it at once on opening
+  // while fresh data loads in the background.
+  const CACHE = 'giftlist.cache.v1';
   // Saves of an item still on their way, so a purchase right after a save reaches the server second.
   const itemSaves = new Map();
   const afterItemSave = (id) => itemSaves.get(id) || Promise.resolve();
@@ -15,15 +19,42 @@
     : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
       (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 
-  function emit() { listeners.forEach((fn) => fn(state)); }
+  const SAVED_KEYS = ['me', 'users', 'people', 'dates', 'lists', 'items', 'purchases', 'sources', 'links', 'priceSearch'];
+  let cacheTimer = null;
+  function saveCache() {
+    if (!state.loaded || !state.me) return;
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      const d = {};
+      SAVED_KEYS.forEach((k) => { d[k] = state[k]; });
+      try { localStorage.setItem(CACHE, JSON.stringify(d)); } catch (e) { /* storage full or blocked: fine */ }
+    }, 300);
+  }
+  function emit() { listeners.forEach((fn) => fn(state)); saveCache(); }
   function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
   async function load() {
-    const d = await Api.call('bootstrap');
-    Object.assign(state, d, { loaded: true });
-    emit();
-    return state;
+    refreshing = true; emit();
+    try {
+      const d = await Api.call('bootstrap');
+      Object.assign(state, d, { loaded: true });
+      return state;
+    } finally {
+      refreshing = false; emit();
+    }
   }
+
+  /** Shows the data saved on this phone last time, if it belongs to this account. Returns true if it did. */
+  function loadCached(email) {
+    try {
+      const d = JSON.parse(localStorage.getItem(CACHE) || 'null');
+      if (!d || !d.me || !email || d.me.email !== String(email).toLowerCase()) return false;
+      Object.assign(state, d, { loaded: true });
+      emit();
+      return true;
+    } catch (e) { return false; }
+  }
+  function clearCache() { clearTimeout(cacheTimer); try { localStorage.removeItem(CACHE); } catch (e) { /* ignore */ } }
 
   function upsert(kind, row) {
     const arr = state[kind];
@@ -303,8 +334,9 @@
   }
 
   window.Store = {
-    state, subscribe, load, uuid,
+    state, subscribe, load, loadCached, clearCache, uuid,
     isSaving: () => pending > 0,
+    isRefreshing: () => refreshing,
     person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
     purchaseFor, otherUsers, sourcesFor, bestSource, linksFor, linkSource, shoppingSourcesFor, searchPrices, lookupLink,
     checkLinkPrice, setLinkPrice,
