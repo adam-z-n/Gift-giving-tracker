@@ -257,7 +257,6 @@ fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: c
 .r-title { font-size: 16px; font-weight: 700; }
 .r-title .pre { color: var(--muted); font-weight: 600; }
 .r-sub { font-size: 14px; color: var(--muted); }
-.r.is-struck .r-title { text-decoration: line-through; color: #6B6258; }
 .r-end { flex: none; font-weight: 700; white-space: nowrap; padding-right: 10px; }
 .r.empty-row { color: var(--muted); padding-right: 20px; }
 .chev { width: 16px; height: 16px; flex: none; fill: none; stroke: #9A8F82; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-right: 6px; }

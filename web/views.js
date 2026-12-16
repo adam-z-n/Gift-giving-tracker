@@ -37,7 +37,7 @@
   }
   /** One row: a link with a title and a line under it, plus anything on the right. */
   function row(o) {
-    return `<div class="r ${o.struck ? 'is-struck' : ''}">${o.left || ''}
+    return `<div class="r">${o.left || ''}
       <a class="r-main" href="${esc(o.href)}"><span class="r-title">${o.title}</span>${o.sub ? `<span class="r-sub">${o.sub}</span>` : ''}</a>${o.right || ''}</div>`;
   }
   function sharingWord(r) {
@@ -435,7 +435,7 @@
     const bought = all.filter((i) => i.status === 'bought');
     const title = (p ? `<a href="#person/${esc(p.id)}">${esc(p.name)}</a> <span class="dot" aria-hidden="true">•</span><span class="visually-hidden">, </span> ` : '') + esc(l.name);
     const when = d ? `${esc(Dates.label(d.ymd, Dates.today()))}${d.days >= 0 ? ` · <strong>${esc(Dates.countdown(d.days))}</strong>` : ''}` : 'No date';
-    const itemRow = (i) => row({ href: `#item/${i.id}`, title: esc(i.name), sub: statusLine(i), struck: i.status === 'bought',
+    const itemRow = (i) => row({ href: `#item/${i.id}`, title: esc(i.name), sub: statusLine(i),
       right: (i.status === 'bought' ? '' : starButton(i)) + tickButton(i) });
     const html = header(title, { meta: `${when} · ${l.visibility === 'shared' ? 'Shared' : 'Only me'}`,
       right: `<a class="hdr-link" href="#list/${esc(id)}/edit">Edit</a>` })
@@ -941,7 +941,7 @@
     const html = header('Buy now', { meta: 'Your shortlist from every list', extra: countdowns })
       + (groups.length ? groups.map((g) => section(`${esc(g.title)}${g.ymd ? ` · ${esc(Dates.label(g.ymd, today))}` : ''}`,
         g.spent ? `<span class="sec-end">Spent ${esc(money(g.spent))}</span>` : (g.days !== null && g.days < 0 ? '<span class="sec-end">Passed</span>' : ''))
-        + band(g.items.map(({ item, list, bought }) => row({ href: `#item/${item.id}`, title: esc(item.name), struck: bought,
+        + band(g.items.map(({ item, list, bought }) => row({ href: `#item/${item.id}`, title: esc(item.name),
           sub: statusLine(item, { prefix: listName(list, { plain: true }), showUnassigned: true }),
           right: (bought ? '' : starButton(item)) + tickButton(item) })))).join('')
         : section('Nothing shortlisted yet') + band([], 'Open a list and tap the star on the items you want to buy soon.')
