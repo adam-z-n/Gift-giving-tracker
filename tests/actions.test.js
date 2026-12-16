@@ -213,6 +213,6 @@ test('deleting an item or its list also deletes its purchase', () => {
 test('bad purchase input gets a readable error', () => {
   const { call } = createBackend();
   const { item } = setupList(call);
-  assert.match(call(A, 'markBought', { item_id: item.id, paid_by: '' }).error.message, /Who paid/);
+  assert.match(call(A, 'markBought', { item_id: item.id, paid_by: 'x'.repeat(81) }).error.message, /Who paid/);
   assert.match(call(A, 'markBought', { item_id: item.id, paid_by: 'x', price_paid: 'lots' }).error.message, /amount/);
 });

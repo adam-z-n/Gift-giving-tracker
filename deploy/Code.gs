@@ -13,9 +13,14 @@ var SCHEMA = {
   Dates: ['person_id', 'label', 'date', 'repeats'],
   // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
   Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
-  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query'],
-  // One row per store being watched for an item. first_price is the price when it started being watched.
-  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked', 'title', 'first_price'],
+  // url mirrors the item's first link; description is shown as "Notes"; assignee is who's getting it
+  // (an email for one of us, or a typed name like "Grandma"; blank = not assigned).
+  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query', 'assignee'],
+  // Any number of links per item, in order.
+  Links: ['item_id', 'url', 'store', 'position'],
+  // One row per watched price. kind 'shopping' = a store found by SerpApi; kind 'page' = the price read
+  // from one of our own links (link_id), or typed in (price_note 'entered'). first_price is where watching started.
+  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked', 'title', 'first_price', 'kind', 'link_id', 'price_note'],
   PriceHistory: ['source_id', 'price', 'checked_at'],
   Purchases: ['item_id', 'paid_by', 'price_paid', 'store', 'going_to', 'gift_from', 'purchased_at'],
   Users: ['email', 'name'],
@@ -100,7 +105,7 @@ function getSpreadsheet_(create) {
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '4';
+var SCHEMA_VERSION = '5';
 var SS_ = null;
 
 function sheet_(tab) {
@@ -108,8 +113,10 @@ function sheet_(tab) {
     SS_ = getSpreadsheet_(false);
     var props = PropertiesService.getScriptProperties();
     if (props.getProperty('SCHEMA_VERSION') !== SCHEMA_VERSION) {
+      var from = Number(props.getProperty('SCHEMA_VERSION') || 0);
       withLock_(function () {
         Object.keys(SCHEMA).forEach(function (t) { ensureTab_(SS_, t); });
+        if (from < 5) migrateLinks_();
         props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
       });
     }
@@ -208,6 +215,18 @@ function isUuid_(s) {
   return typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 }
 
+/** Version 5: items can have several links. Copy each item's single link into the Links tab, once. */
+function migrateLinks_() {
+  var have = {};
+  readAll_('Links').forEach(function (l) { have[l.item_id] = true; });
+  readAll_('Items').forEach(function (i) {
+    if (i.url && !have[i.id]) insert_('Links', { item_id: i.id, url: i.url, store: '', position: 0 }, i.created_by || 'migration');
+  });
+  readAll_('Sources').forEach(function (s) {
+    if (!s.kind) update_('Sources', s.id, { kind: 'shopping' });
+  });
+}
+
 var LOCK_DEPTH_ = 0;
 
 /** Runs fn while holding the script lock, so two phones saving at once can't clash. Safe to nest. */
@@ -266,7 +285,8 @@ function visibleData_(db, email) {
   var sources = (db.Sources || []).filter(function (s) { return !!seenItems[s.item_id]; });
   var seenSources = indexById_(sources);
   var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory };
+  var links = (db.Links || []).filter(function (l) { return !!seenItems[l.item_id]; });
+  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
 }
 
 /**
@@ -351,7 +371,27 @@ function cleanItem_(i) {
   if (i.on_buy_now !== undefined) out.on_buy_now = i.on_buy_now === true;
   if (i.target_price !== undefined) out.target_price = money_(i.target_price, 'Target price');
   if (i.search_query !== undefined) out.search_query = text_(i.search_query, 'Search', 120, false);
+  if (i.assignee !== undefined) out.assignee = text_(i.assignee, 'Who’s getting it', 80, false);
   return out;
+}
+
+/** One of an item's links. price (optional) is a price read from its page or typed in. */
+function cleanLink_(l) {
+  var url = url_(l.url);
+  if (!url) throw new AppError('invalid', 'Each link should start with http:// or https://');
+  var price = money_(l.price, 'Price');
+  return {
+    id: isUuidLike_(l.id) ? l.id : '',
+    url: url,
+    store: text_(l.store, 'Store', 80, false),
+    track: l.track === true,
+    price: price > 0 ? price : '',
+    price_note: l.price_note === 'entered' ? 'entered' : 'page'
+  };
+}
+
+function isUuidLike_(s) {
+  return typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 }
 
 /** A store offer chosen for watching. */
@@ -381,7 +421,7 @@ function money_(v, label) {
  */
 function cleanPurchase_(p, todayYmd) {
   return {
-    paid_by: text_(p.paid_by, 'Who paid', 80, true),
+    paid_by: text_(p.paid_by, 'Who paid', 80, false),
     price_paid: money_(p.price_paid, 'Price paid'),
     store: text_(p.store, 'Store', 80, false),
     going_to: text_(p.going_to, 'Going to', 80, false),
@@ -404,8 +444,69 @@ function loadAll_() {
     Items: readAll_('Items'),
     Purchases: readAll_('Purchases'),
     Sources: readAll_('Sources'),
-    PriceHistory: readAll_('PriceHistory')
+    PriceHistory: readAll_('PriceHistory'),
+    Links: readAll_('Links')
   };
+}
+
+function isPageSource_(s) { return s.kind === 'page'; }
+
+/** Starts (or updates) watching the price of one of our links. price may be '' when unknown yet. */
+function upsertPageSource_(db, item, link, price, note, email) {
+  var src = db.Sources.filter(function (s) { return s.link_id === link.id && isPageSource_(s); })[0];
+  var now = new Date().toISOString();
+  if (!src) {
+    src = insert_('Sources', { item_id: item.id, kind: 'page', link_id: link.id, store: link.store || hostName_(link.url), url: link.url,
+      current_price: price, lowest_price: price, first_price: price, last_checked: price !== '' ? now : '', price_note: price !== '' ? note : '' }, email);
+    db.Sources.push(src);
+    if (price !== '') insert_('PriceHistory', { source_id: src.id, price: price, checked_at: now }, email);
+    return src;
+  }
+  var fields = { url: link.url, store: link.store || src.store };
+  if (price !== '' && Number(price) !== Number(src.current_price)) {
+    var low = Number(src.lowest_price);
+    Object.assign(fields, { current_price: price, lowest_price: low > 0 ? Math.min(low, price) : price,
+      first_price: Number(src.first_price) > 0 ? src.first_price : price, last_checked: now, price_note: note });
+    insert_('PriceHistory', { source_id: src.id, price: price, checked_at: now }, email);
+  } else if (price !== '') {
+    Object.assign(fields, { last_checked: now, price_note: note });
+  }
+  return update_('Sources', src.id, fields);
+}
+
+function removeSourcesDeep_(db, sourceIds) {
+  if (!sourceIds.length) return;
+  removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return sourceIds.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
+  removeIds_('Sources', sourceIds);
+}
+
+function hostName_(url) {
+  var host = (String(url).match(/^https?:\/\/(?:www\d?\.)?([^\/?#]+)/i) || [])[1] || '';
+  var base = host.split('.').slice(-2)[0] || host;
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
+/**
+ * Makes an item's links match `wanted` (cleaned links, in order). Links that are dropped lose their
+ * price watching; tracked links get a page Source. Returns the item's links afterwards.
+ */
+function replaceLinks_(db, item, wanted, email) {
+  var existing = db.Links.filter(function (l) { return l.item_id === item.id; });
+  var keepIds = wanted.map(function (w) { return w.id; }).filter(Boolean);
+  var gone = existing.filter(function (l) { return keepIds.indexOf(l.id) === -1; }).map(function (l) { return l.id; });
+  removeSourcesDeep_(db, db.Sources.filter(function (s) { return gone.indexOf(s.link_id) !== -1; }).map(function (s) { return s.id; }));
+  removeIds_('Links', gone);
+  wanted.forEach(function (w, n) {
+    var old = existing.filter(function (l) { return l.id === w.id; })[0];
+    var link = old
+      ? update_('Links', old.id, { url: w.url, store: w.store || old.store, position: n })
+      : insert_('Links', { id: w.id || undefined, item_id: item.id, url: w.url, store: w.store || hostName_(w.url), position: n }, email);
+    var src = db.Sources.filter(function (s) { return s.link_id === link.id && isPageSource_(s); })[0];
+    if (w.track) upsertPageSource_(db, item, link, w.price, w.price_note, email);
+    else if (src) removeSourcesDeep_(db, [src.id]);
+  });
+  return readAll_('Links').filter(function (l) { return l.item_id === item.id; })
+    .sort(function (a, b) { return Number(a.position) - Number(b.position); }).map(clean_);
 }
 
 /** Deletes items and everything hanging off them: purchases, watched stores and their price history. */
@@ -415,6 +516,7 @@ function removeItemsDeep_(db, itemIds) {
   removeIds_('PriceHistory', db.PriceHistory.filter(function (h) { return sourceIds.indexOf(h.source_id) !== -1; }).map(function (h) { return h.id; }));
   removeIds_('Sources', sourceIds);
   removeIds_('Purchases', purchaseIdsFor_(db, itemIds));
+  removeIds_('Links', db.Links.filter(function (l) { return itemIds.indexOf(l.item_id) !== -1; }).map(function (l) { return l.id; }));
   removeIds_('Items', itemIds);
 }
 
@@ -424,7 +526,7 @@ function removeItemsDeep_(db, itemIds) {
  * Returns the item's sources afterwards.
  */
 function replaceSources_(db, item, wanted, email) {
-  var existing = db.Sources.filter(function (s) { return s.item_id === item.id; });
+  var existing = db.Sources.filter(function (s) { return s.item_id === item.id && !isPageSource_(s); });
   var keyOf = function (s) { return (String(s.store) + '|' + String(s.product_id || s.title || s.url)).toLowerCase(); };
   var wantedKeys = wanted.map(keyOf);
   var drop = existing.filter(function (s) { return wantedKeys.indexOf(keyOf(s)) === -1; }).map(function (s) { return s.id; });
@@ -434,7 +536,7 @@ function replaceSources_(db, item, wanted, email) {
   var kept = existing.filter(function (s) { return drop.indexOf(s.id) === -1; }).map(keyOf);
   wanted.forEach(function (w) {
     if (kept.indexOf(keyOf(w)) !== -1) return;
-    var src = insert_('Sources', { item_id: item.id, store: w.store, title: w.title, url: w.url, product_id: w.product_id,
+    var src = insert_('Sources', { item_id: item.id, kind: 'shopping', store: w.store, title: w.title, url: w.url, product_id: w.product_id,
       current_price: w.price, lowest_price: w.price, first_price: w.price, last_checked: now }, email);
     insert_('PriceHistory', { source_id: src.id, price: w.price, checked_at: now }, email);
   });
@@ -499,6 +601,7 @@ var DATA_ACTIONS = {
       items: v.items.map(clean_),
       purchases: v.purchases.map(clean_),
       sources: v.sources.map(clean_),
+      links: v.links.map(clean_),
       priceSearch: serpUsage_(),
       serverTime: new Date().toISOString()
     };
@@ -619,13 +722,17 @@ var DATA_ACTIONS = {
   },
 
   /**
-   * Payload: { id?, list_id, name, url, description, on_buy_now?, target_price?, search_query?, sources? }
-   * sources (optional): the store offers to watch, [{ store, title, price, product_id, url }].
-   * Sending sources replaces the watched stores; an empty array stops watching.
+   * Payload: { id?, list_id, name, description, assignee?, on_buy_now?, target_price?, search_query?, links?, sources? }
+   * links (optional): all of the item's links in order, [{ id?, url, store, track, price?, price_note? }].
+   *   A tracked link's price is watched; price is what its page showed or what was typed in.
+   * sources (optional): the stores found by search to watch, [{ store, title, price, product_id, url }].
+   * Leaving links or sources out keeps them as they are; sending [] removes them.
    */
   saveItem: function (i, user) {
     var fields = cleanItem_(i);
-    var wanted = Array.isArray(i.sources) ? i.sources.slice(0, 20).map(cleanSource_) : null;
+    var wantedSources = Array.isArray(i.sources) ? i.sources.slice(0, 20).map(cleanSource_) : null;
+    var wantedLinks = Array.isArray(i.links) ? i.links.slice(0, 12).map(cleanLink_) : null;
+    if (wantedLinks) fields.url = wantedLinks.length ? wantedLinks[0].url : '';
     var db = loadAll_();
     var existing = i.id ? db.Items.filter(function (r) { return r.id === i.id; })[0] : null;
     var listId = i.list_id || (existing && existing.list_id);
@@ -640,12 +747,39 @@ var DATA_ACTIONS = {
         id: i.id, list_id: listId, watch: false, on_buy_now: false, status: 'open', added_by: user.email
       }, fields), user.email);
     }
-    var sources = null;
-    if (wanted) {
-      sources = replaceSources_(db, saved, wanted, user.email);
+    var links = null;
+    if (wantedLinks) links = replaceLinks_(db, saved, wantedLinks, user.email);
+    if (wantedSources) replaceSources_(db, saved, wantedSources, user.email);
+    var sources = readAll_('Sources').filter(function (x) { return x.item_id === saved.id; }).map(clean_);
+    if (wantedLinks || wantedSources) {
       saved = update_('Items', saved.id, { watch: sources.length > 0 && saved.status !== 'bought' });
     }
-    return { item: clean_(saved), sources: sources };
+    return { item: clean_(saved), sources: sources, links: links };
+  },
+
+  /** Re-reads the price on one of our tracked links now. Payload: { link_id }. Returns { found, price, source }. */
+  checkLinkPrice: function (p, user) {
+    var db = loadAll_();
+    var link = db.Links.filter(function (l) { return l.id === p.link_id; })[0];
+    if (!link) throw notFound_('link');
+    var item = findVisibleItem_(db, link.item_id, user.email);
+    var got = pagePrice_(link.url);
+    if (!got.price) {
+      var src = db.Sources.filter(function (s) { return s.link_id === link.id && isPageSource_(s); })[0];
+      return { found: false, price: null, source: src ? clean_(src) : null };
+    }
+    return { found: true, price: got.price, source: clean_(upsertPageSource_(db, item, link, got.price, 'page', user.email)) };
+  },
+
+  /** Sets a tracked link's price by hand (when its page won't say). Payload: { link_id, price }. */
+  setLinkPrice: function (p, user) {
+    var price = money_(p.price, 'Price');
+    if (!(price > 0)) throw new AppError('invalid', 'Type the price you see, like 42.99');
+    var db = loadAll_();
+    var link = db.Links.filter(function (l) { return l.id === p.link_id; })[0];
+    if (!link) throw notFound_('link');
+    var item = findVisibleItem_(db, link.item_id, user.email);
+    return { source: clean_(upsertPageSource_(db, item, link, price, 'entered', user.email)) };
   },
 
   /** Reads a pasted link's product name (once; cached). Payload: { url }. Returns { title, finalUrl }. */
@@ -700,7 +834,8 @@ var DATA_ACTIONS = {
     var db = loadAll_();
     var item = findVisibleItem_(db, p.item_id, user.email);
     removeIds_('Purchases', purchaseIdsFor_(db, [item.id]));
-    return { item: clean_(update_('Items', item.id, { status: 'open' })) };
+    var watched = db.Sources.some(function (s) { return s.item_id === item.id; });
+    return { item: clean_(update_('Items', item.id, { status: 'open', watch: watched })) };
   }
 };
 
@@ -829,9 +964,9 @@ function searchPrices_(query) {
 
 // ===== LinkLookup.js =====
 /**
- * Reads a pasted product link's page title, once, so store search can use the real
- * product name. This is the one place we load a store's page, and only its title:
- * prices always come from SerpApi. Short links (a.co, amzn.to) are followed to the
+ * Reads our own pasted product links: the page title (so store search can use the real product
+ * name) and, for links we track, the price the page publishes. These are the only store pages we
+ * load. Prices for stores found by search always come from SerpApi. Short links (a.co, amzn.to) are followed to the
  * product page. Some stores block this; then the app falls back to the name in the link.
  * Results are cached for 24 hours per link.
  */
@@ -887,17 +1022,49 @@ function cleanTitle_(title, host) {
   return parts.join(' - ').replace(/[®™]/g, '').trim().slice(0, 120);
 }
 
-/** Looks up a link: { title, finalUrl } with title '' when the page wouldn't say. */
-function lookupLink_(url) {
-  var start = url_(url);
-  if (!start) throw new AppError('invalid', 'Paste a link that starts with http:// or https://');
-  var cache = CacheService.getScriptCache();
-  var cacheKey = 'link:' + sha256_(start);
-  var hit = cache.get(cacheKey);
-  if (hit) return JSON.parse(hit);
+/**
+ * The price a product page publishes for itself, or null. Reads, in order: JSON-LD Product offers
+ * (price, lowPrice), the product:price:amount / og:price:amount meta tags, itemprop="price", and
+ * Target's own page data. Pure function, so it can be tested.
+ */
+function priceFromHtml_(html, host) {
+  var h = String(html || '').slice(0, 1500000);
+  var num = function (v) {
+    var n = Number(String(v === undefined || v === null ? '' : v).replace(/[^0-9.]/g, ''));
+    return isFinite(n) && n > 0 && n < 1000000 ? Math.round(n * 100) / 100 : null;
+  };
+  var ld = h.match(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi) || [];
+  for (var i = 0; i < ld.length; i++) {
+    try {
+      var json = JSON.parse(ld[i].replace(/^<script[^>]*>/i, '').replace(/<\/script>$/i, ''));
+      var nodes = [].concat(json && json['@graph'] ? json['@graph'] : json);
+      for (var j = 0; j < nodes.length; j++) {
+        var t = nodes[j] && [].concat(nodes[j]['@type'] || []);
+        if (!t || t.indexOf('Product') === -1 || !nodes[j].offers) continue;
+        var offers = [].concat(nodes[j].offers);
+        for (var k = 0; k < offers.length; k++) {
+          var o = offers[k] || {};
+          var v = num(o.price) || num(o.lowPrice) || num(o.priceSpecification && [].concat(o.priceSpecification)[0].price);
+          if (v) return v;
+        }
+      }
+    } catch (e) { /* not valid JSON: skip */ }
+  }
+  var metas = [/<meta[^>]+(?:property|name)=["'](?:product|og):price:amount["'][^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:product|og):price:amount["']/i,
+    /itemprop=["']price["'][^>]*content=["']([^"']+)["']/i];
+  for (var m = 0; m < metas.length; m++) { var hit = h.match(metas[m]); if (hit && num(hit[1])) return num(hit[1]); }
+  if (/target\.com$/i.test(host || '')) {
+    var tgt = h.match(/\\?"current_retail\\?"\s*:\s*([0-9.]+)/);
+    if (tgt && num(tgt[1])) return num(tgt[1]);
+  }
+  return null;
+}
 
-  var current = start;
-  var result = { title: '', finalUrl: start };
+/** Loads a page once, following up to 4 redirects. Returns { finalUrl, host, html } (html '' if it failed). */
+function fetchPage_(url) {
+  var current = url;
+  var out = { finalUrl: url, host: '', html: '' };
   try {
     for (var hop = 0; hop <= LINK_MAX_REDIRECTS; hop++) {
       var res = UrlFetchApp.fetch(current, {
@@ -910,19 +1077,43 @@ function lookupLink_(url) {
         var loc = headers.Location || headers.location;
         if (!loc) break;
         current = /^https?:\/\//i.test(loc) ? loc : current.replace(/^(https?:\/\/[^\/]+).*$/i, '$1') + (loc.charAt(0) === '/' ? '' : '/') + loc;
-        result.finalUrl = current;
+        out.finalUrl = current;
         continue;
       }
-      if (code === 200) {
-        var raw = titleFromHtml_(res.getContentText());
-        var host = (current.match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || '';
-        result.title = isBlockedTitle_(raw) ? '' : cleanTitle_(raw, host);
-      }
+      if (code === 200) out.html = res.getContentText();
       break;
     }
   } catch (e) {
-    console.warn('lookupLink failed for ' + start + ': ' + e);
+    console.warn('Loading ' + url + ' failed: ' + e);
   }
+  out.host = (out.finalUrl.match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || '';
+  return out;
+}
+
+/** The price on a page right now: { price (number or null), finalUrl }. Never cached. */
+function pagePrice_(url) {
+  var page = fetchPage_(url);
+  var title = titleFromHtml_(page.html);
+  var blocked = !page.html || (isBlockedTitle_(title) && !/<script[^>]+ld\+json/i.test(page.html));
+  return { price: blocked ? null : priceFromHtml_(page.html, page.host), finalUrl: page.finalUrl };
+}
+
+/** Looks up a link: { title, finalUrl, price } with '' / null when the page wouldn't say. Cached 24 hours. */
+function lookupLink_(url) {
+  var start = url_(url);
+  if (!start) throw new AppError('invalid', 'Paste a link that starts with http:// or https://');
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'link2:' + sha256_(start);
+  var hit = cache.get(cacheKey);
+  if (hit) return JSON.parse(hit);
+  var page = fetchPage_(start);
+  var raw = titleFromHtml_(page.html);
+  var blocked = !page.html || isBlockedTitle_(raw);
+  var result = {
+    title: blocked ? '' : cleanTitle_(raw, page.host),
+    finalUrl: page.finalUrl,
+    price: blocked ? null : priceFromHtml_(page.html, page.host)
+  };
   cache.put(cacheKey, JSON.stringify(result), LINK_CACHE_SECONDS);
   return result;
 }

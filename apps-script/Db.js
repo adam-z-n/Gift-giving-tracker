@@ -5,7 +5,7 @@
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '4';
+var SCHEMA_VERSION = '5';
 var SS_ = null;
 
 function sheet_(tab) {
@@ -13,8 +13,10 @@ function sheet_(tab) {
     SS_ = getSpreadsheet_(false);
     var props = PropertiesService.getScriptProperties();
     if (props.getProperty('SCHEMA_VERSION') !== SCHEMA_VERSION) {
+      var from = Number(props.getProperty('SCHEMA_VERSION') || 0);
       withLock_(function () {
         Object.keys(SCHEMA).forEach(function (t) { ensureTab_(SS_, t); });
+        if (from < 5) migrateLinks_();
         props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
       });
     }
@@ -111,6 +113,18 @@ function clean_(row) {
 
 function isUuid_(s) {
   return typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+}
+
+/** Version 5: items can have several links. Copy each item's single link into the Links tab, once. */
+function migrateLinks_() {
+  var have = {};
+  readAll_('Links').forEach(function (l) { have[l.item_id] = true; });
+  readAll_('Items').forEach(function (i) {
+    if (i.url && !have[i.id]) insert_('Links', { item_id: i.id, url: i.url, store: '', position: 0 }, i.created_by || 'migration');
+  });
+  readAll_('Sources').forEach(function (s) {
+    if (!s.kind) update_('Sources', s.id, { kind: 'shopping' });
+  });
 }
 
 var LOCK_DEPTH_ = 0;

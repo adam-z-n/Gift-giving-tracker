@@ -10,9 +10,14 @@ var SCHEMA = {
   Dates: ['person_id', 'label', 'date', 'repeats'],
   // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
   Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
-  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query'],
-  // One row per store being watched for an item. first_price is the price when it started being watched.
-  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked', 'title', 'first_price'],
+  // url mirrors the item's first link; description is shown as "Notes"; assignee is who's getting it
+  // (an email for one of us, or a typed name like "Grandma"; blank = not assigned).
+  Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query', 'assignee'],
+  // Any number of links per item, in order.
+  Links: ['item_id', 'url', 'store', 'position'],
+  // One row per watched price. kind 'shopping' = a store found by SerpApi; kind 'page' = the price read
+  // from one of our own links (link_id), or typed in (price_note 'entered'). first_price is where watching started.
+  Sources: ['item_id', 'store', 'url', 'product_id', 'current_price', 'lowest_price', 'last_checked', 'title', 'first_price', 'kind', 'link_id', 'price_note'],
   PriceHistory: ['source_id', 'price', 'checked_at'],
   Purchases: ['item_id', 'paid_by', 'price_paid', 'store', 'going_to', 'gift_from', 'purchased_at'],
   Users: ['email', 'name'],
