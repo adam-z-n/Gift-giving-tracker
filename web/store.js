@@ -119,8 +119,12 @@
     return { ymd: next, days: Dates.daysBetween(t, next), label: labelText || '', repeats };
   }
 
-  /** The date a list is for: its linked profile date, or its own date. */
+  /** The date a list is for: its linked profile date, its own date, or for a running list its person's next date. */
   function listDate(l) {
+    if (l.date_id === 'all') {
+      const next = personNextDate(l.person_id);
+      return next ? Object.assign({}, next, { running: true }) : null;
+    }
     if (l.date_id) {
       const d = date(l.date_id);
       return d ? occurrence(d.date, d.repeats, d.label) : null;

@@ -10,8 +10,25 @@
 
   function possessive(name) { return /s$/i.test(name) ? `${name}’` : `${name}’s`; }
 
-  /** The occasion a list belongs to: a profile date, the list's own date, or "anytime". */
+  /** A running list's dates: all of its person's dates. */
+  function personDates(list, idx) {
+    return Object.values(idx.dates).filter((d) => d.person_id === list.person_id);
+  }
+
+  /**
+   * The occasion a list belongs to: a profile date, the list's own date, or "anytime".
+   * A running list (date_id 'all') belongs to whichever of its person's dates comes next.
+   */
   function occasionForList(list, idx, today) {
+    if (list.date_id === 'all') {
+      const next = personDates(list, idx)
+        .map((d) => ({ d, ymd: D.nextOccurrence(d.date, d.repeats, today) }))
+        .filter((x) => x.ymd && D.daysBetween(today, x.ymd) >= 0)
+        .sort((a, b) => a.ymd.localeCompare(b.ymd))[0];
+      if (!next) return { key: 'anytime', title: 'Anytime', ymd: null, days: null, date: null };
+      const occ = occasionForList({ date_id: next.d.id }, idx, today);
+      return Object.assign(occ, { dates: personDates(list, idx) });
+    }
     if (list.date_id && idx.dates[list.date_id]) {
       const d = idx.dates[list.date_id];
       const p = idx.people[d.person_id];
@@ -30,6 +47,11 @@
   function stillShowBought(occasion, purchase, today) {
     const boughtOn = (purchase && purchase.purchased_at) || today;
     if (!occasion.date) return D.daysBetween(boughtOn, today) <= BOUGHT_ANYTIME_DAYS;
+    if (occasion.dates) {
+      // Running list: shown until the first of the person's dates after it was bought.
+      const dues = occasion.dates.map((d) => D.nextOccurrence(d.date, d.repeats, boughtOn)).filter(Boolean).sort();
+      return !!dues[0] && D.daysBetween(today, dues[0]) >= 0;
+    }
     const due = D.nextOccurrence(occasion.date.date, occasion.date.repeats, boughtOn);
     return !!due && D.daysBetween(today, due) >= 0;
   }

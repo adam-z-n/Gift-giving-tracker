@@ -85,3 +85,21 @@ test('"spent" counts what we paid, not gifts someone else paid for', () => {
   const g = O.buyNowGroups(d, TODAY)[0];
   assert.deepStrictEqual([g.bought, g.spent], [2, 27.5]);
 });
+
+test('a running list follows whichever of its person\'s dates is next', () => {
+  const d = data();
+  d.dates.push({ id: 'gma-xmas', person_id: 'gma', label: 'Christmas', date: '2000-12-25', repeats: 'yearly' });
+  d.lists.push({ id: 'gma-all', name: 'Ideas', person_id: 'gma', date_id: 'all' });
+  d.items.push({ id: 'g1', list_id: 'gma-all', name: 'Scarf', on_buy_now: true, status: 'open' },
+    { id: 'g2', list_id: 'gma-all', name: 'Tea', on_buy_now: true, status: 'bought' });
+  d.purchases.push({ item_id: 'g2', purchased_at: '2026-12-05', paid_by: 'adam@example.com', price_paid: 12 });
+  // Before Christmas: it groups under Grandma's Christmas, and the purchase shows.
+  let g = O.buyNowGroups(d, TODAY).find((x) => x.key === 'date:gma-xmas');
+  assert.deepStrictEqual(g.items.map((x) => x.item.name), ['Scarf', 'Tea']);
+  // After Christmas: it moves to her birthday, and the Christmas purchase drops off.
+  g = O.buyNowGroups(d, '2026-12-27').find((x) => x.key === 'date:gma-bday');
+  assert.deepStrictEqual(g.items.map((x) => x.item.name), ['Scarf']);
+  // No dates at all: anytime.
+  d.lists.push({ id: 'teach-all', name: 'Running', person_id: 'nobody', date_id: 'all' });
+  assert.strictEqual(O.occasionForList(d.lists[d.lists.length - 1], { people: {}, dates: {}, lists: {} }, TODAY).key, 'anytime');
+});

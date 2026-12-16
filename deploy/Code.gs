@@ -437,6 +437,9 @@ function cleanPurchase_(p, todayYmd) {
  */
 
 /** Reads every data tab. opts.noHistory skips PriceHistory, which grows the most and isn't needed to open the app. */
+/** Lists.date_id for a running list that follows all of its person's dates. */
+var ALL_DATES = 'all';
+
 function loadAll_(opts) {
   return {
     People: readAll_('People'),
@@ -697,6 +700,10 @@ var DATA_ACTIONS = {
       var created = insert_('Dates', Object.assign({ person_id: person.id }, nd), user.email);
       fields.date_id = created.id;
       fields.date_label = nd.label;
+    } else if (l.date_id === ALL_DATES && person) {
+      // A running list: it follows whichever of the person's dates comes next.
+      fields.date_id = ALL_DATES;
+      fields.date_label = '';
     } else if (l.date_id && person) {
       var linked = db.Dates.filter(function (d) { return d.id === l.date_id && d.person_id === person.id; })[0];
       if (!linked) throw new AppError('invalid', 'That date isn’t on ' + person.name + '’s profile.');
