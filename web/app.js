@@ -177,7 +177,7 @@
 
   // A phone setup link (#setup/<code>): take the code out of the address bar right away.
   let setupCode = null;
-  const m = location.hash.match(/^#setup\/([A-Za-z0-9_-]+)/);
+  const m = location.hash.match(/^#setup\/([A-Za-z0-9_.-]+)/);
   if (m) { setupCode = m[1]; history.replaceState(null, '', `${location.pathname}${location.search}#buy`); }
 
   checkVersion();

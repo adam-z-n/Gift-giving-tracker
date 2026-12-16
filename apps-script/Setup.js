@@ -16,7 +16,7 @@ function setup() {
   if (blank && ss.getSheets().length > 1 && blank.getLastRow() === 0) ss.deleteSheet(blank);
 
   var problems = [];
-  if (!props.getProperty('OAUTH_CLIENT_ID')) problems.push('OAUTH_CLIENT_ID is not set');
+  if (authMode_() !== 'device' && !props.getProperty('OAUTH_CLIENT_ID')) problems.push('OAUTH_CLIENT_ID is not set (or set AUTH_MODE to device)');
   if (!props.getProperty('ALLOWED_EMAILS')) problems.push('ALLOWED_EMAILS is not set');
 
   Logger.log('Spreadsheet ready: ' + ss.getUrl());

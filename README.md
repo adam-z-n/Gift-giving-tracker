@@ -8,6 +8,8 @@ A private gift-list app for the two of us: lists with links, price watching acro
 
 The project brief and all design decisions are in [`CLAUDE.md`](CLAUDE.md).
 
+**Setting it up for another family?** Send them [`docs/SHARE.md`](docs/SHARE.md): a step-by-step guide to running their own private copy, with their own sheet and phones.
+
 ---
 
 ## One-time setup (about 30–45 minutes, on a computer)
@@ -75,6 +77,9 @@ clasp push
 3. Commit to `main`. The site redeploys in about a minute (watch the **Actions** tab).
 
 These two values are public by design. The secret keys for later phases (SerpApi, Claude) go only in Script Properties, never in this repo.
+
+### 6b. Keep it quick (recommended)
+In the Apps Script editor, pick **installKeepWarm** in the function menu and click **Run** (allow access if asked). It runs a small job every 10 minutes that keeps the backend awake and keeps a ready copy of the sheet, so the app loads faster. Edits made by hand in the sheet show in the app within 10 minutes.
 
 ### 7. Put it on your iPhones
 Set up each phone with a setup link: see **Phone setup links** below.

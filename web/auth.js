@@ -16,6 +16,7 @@
 (function () {
   const cfg = window.APP_CONFIG || {};
   const MODE = cfg.AUTH_MODE === 'google' ? 'google' : 'device';
+  const API_KEY = 'giftlist.apiUrl'; // set when a setup code names another family's backend
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const setMessage = (m) => { const el = document.getElementById('signin-message'); if (el) el.textContent = m || ''; };
 
@@ -107,9 +108,24 @@
       return `${kind}${isStandalone() ? ' (Home Screen app)' : ' (browser)'} · set up ${new Date().toISOString().slice(0, 10)}`;
     }
 
+    /** A code can end in ".<backend address>" (from a family running their own backend). */
+    function backendFrom(code) {
+      const tail = String(code).replace(/^.*#setup\//, '').split('.')[1];
+      if (!tail) return null;
+      try {
+        const url = atob(tail.replace(/-/g, '+').replace(/_/g, '/'));
+        return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) ? url : null;
+      } catch (e) { return null; }
+    }
+
     async function redeem(code) {
       setMessage('');
-      const data = await Api.call('redeemInvite', { code, label: deviceLabel() }, { public: true });
+      const backend = backendFrom(code);
+      if (backend) localStorage.setItem(API_KEY, backend); else localStorage.removeItem(API_KEY);
+      let data;
+      try {
+        data = await Api.call('redeemInvite', { code, label: deviceLabel() }, { public: true });
+      } catch (e) { localStorage.removeItem(API_KEY); throw e; }
       localStorage.setItem(KEY, data.token);
       localStorage.setItem(USER, JSON.stringify(data.me));
       onChange();
@@ -186,6 +202,7 @@
     function forget() {
       localStorage.removeItem(KEY);
       localStorage.removeItem(USER);
+      localStorage.removeItem(API_KEY);
       if (container) drawCodeForm();
     }
 
