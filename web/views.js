@@ -272,6 +272,9 @@
   }
 
   // ---------- Date form ----------
+  // Quick picks for a date's name. md: a fixed month-day the date is set to.
+  const DATE_SUGGESTIONS = [{ label: 'Birthday' }, { label: 'Anniversary' }, { label: 'Graduation' },
+    { label: 'Christmas', md: '12-25' }, { label: 'Chrismukkah', md: '12-01' }, { label: 'Hanukkah', md: '12-01' }];
   function dateForm(id, query) {
     const d = id ? S.date(id) : null;
     if (id && !d) return notFound('date');
@@ -284,7 +287,7 @@
       <form class="form body" novalidate>
         ${field('label', 'What’s the date?', v.label, { required: true, placeholder: 'e.g. Birthday' })}
         <div class="chips" role="group" aria-label="Suggestions">
-          ${['Birthday', 'Anniversary', 'Graduation'].map((s) => `<button type="button" class="chip" data-label="${s}">${s}</button>`).join('')}
+          ${DATE_SUGGESTIONS.map((x) => `<button type="button" class="chip" data-label="${x.label}" data-md="${x.md || ''}">${x.label}</button>`).join('')}
         </div>
         ${field('date', 'Date', v.date, { type: 'date', required: true })}
         <fieldset class="radios"><legend>Repeats</legend>
@@ -300,6 +303,11 @@
       const form = root.querySelector('form');
       root.querySelectorAll('[data-label]').forEach((b) => b.addEventListener('click', () => {
         form.label.value = b.dataset.label;
+        // Holidays fill in their date (this year's) and repeat every year.
+        if (b.dataset.md) {
+          form.date.value = `${Dates.today().slice(0, 4)}-${b.dataset.md}`;
+          form.querySelector('[value=yearly]').checked = true;
+        }
         if (b.dataset.label === 'Graduation') form.querySelector('[value=once]').checked = true;
       }));
       form.addEventListener('submit', (e) => {
