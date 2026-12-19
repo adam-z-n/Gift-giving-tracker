@@ -37,3 +37,11 @@ test('bad input returns nothing rather than throwing', () => {
   assert.strictEqual(D.nextOccurrence('', 'yearly', '2026-12-07'), null);
   assert.strictEqual(D.label('nope', '2026-12-07'), '');
 });
+
+test('Jewish-calendar dates move each year: Hanukkah\'s first night', () => {
+  const D = require('../web/dates.js');
+  assert.strictEqual(D.hebrewDay('2026-12-04'), 'Kislev 24');
+  assert.strictEqual(D.nextOccurrence('2026-12-04', 'hebrew', '2026-11-01'), '2026-12-04');
+  assert.strictEqual(D.nextOccurrence('2026-12-04', 'hebrew', '2026-12-16'), '2027-12-24');
+  assert.strictEqual(D.nextOccurrence('2026-12-04', 'hebrew', '2028-01-01'), '2028-12-12');
+});

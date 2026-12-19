@@ -32,6 +32,7 @@ This file is the project brief. Read it fully before planning or writing code. W
   - `makeSetupLinks()` (run in the editor) makes a one-time, 7-day code per allowed email. Redeeming it (`redeemInvite`, the only action without a token) gives the phone a random device key, sent as `dev_<key>`.
   - Only SHA-256 hashes are stored, in the Invites and Devices tabs. A device is revoked by marking or deleting its Devices row, or by removing its email from `ALLOWED_EMAILS`.
   - The code is in `apps-script/DeviceAuth.js` and the `DeviceAuth` half of `web/auth.js`.
+- **Other families (docs/SHARE.md):** a family can run their own backend with our hosted app. With the `BACKEND_URL` Script Property set, `makeSetupLinks` adds `.<base64url backend URL>` to each code. The phone stores that URL (`giftlist.apiUrl`, only `https://script.google.com/macros/s/…/exec`) and `web/api.js` uses it instead of `config.js`. Backend changes must keep working with phones on older front ends, and vice versa, since other families update their backend on their own schedule.
 - **Keep both sign-in methods working.** Adam wants to be able to switch back to Google easily. `AUTH_MODE` in `web/config.js` (`device` | `google`) picks the front end; the `AUTH_MODE` Script Property (`both` by default | `device` | `google`) picks what the server accepts. Don't remove the Google code path.
 
 ### Repo layout
@@ -90,7 +91,7 @@ README.md       setup and update steps, written for a non-developer
 Every row has an `id` (a UUID), `created_at`, `updated_at`, and `created_by` (an email). Suggested columns:
 
 - **People:** id, name, likes, sizes, has, avoid, visibility (`shared` | `private`), owner_email
-- **Dates:** id, person_id, label, date, repeats (`yearly` | `once`)
+- **Dates:** id, person_id, label, date, repeats (`yearly` | `hebrew` | `once`). `hebrew` repeats on the same Jewish-calendar day (`Dates.nextOccurrence`, via `Intl` with the Hebrew calendar). The Hanukkah pick sets the first night, 24 Kislev.
 - **Lists:** id, name, person_id (blank = ad hoc), date, date_label, visibility, owner_email, archived
 - **Items:** id, list_id, name, description, url, target_price, watch (`true` | `false`), on_buy_now, status (`open` | `bought`), added_by, search_query, assignee
 - **Links:** id, item_id, url, store, position
@@ -123,6 +124,7 @@ These come from the approved design mockups; the "New look" decisions in §2 upd
 - **Apps Script:** keep the weekly job inside the 6-minute execution limit. Process items in batches and save progress so it can resume.
 - **Speed:** Apps Script calls take about 1–3 seconds. Update the screen right away (an optimistic update) and save in the background. Load each screen's data in one call where possible.
 - **Sync:** no real-time updates. Refresh when the app opens, when it comes back to the foreground, on pull-to-refresh, and when switching tabs (at most every 30 seconds).
+- **Server snapshot (Db.js):** `bootstrap` reads a copy of the data tabs kept in the script cache, in pieces of 30,000 characters. Every write (`insert_`, `update_`, `removeIds_`, `settingSet_`) drops it. `keepWarm()` rebuilds it every 10 minutes, once `installKeepWarm()` has been run, and that also picks up hand edits in the sheet. This needs the `script.scriptapp` scope in `appsscript.json`.
 - **Opening fast:** the phone keeps a copy of the last data (`giftlist.cache.v1` in `localStorage`, updated after every change, cleared on sign-out). On opening, the app shows it at once with "Updating…" and refreshes in the background. `bootstrap` skips reading PriceHistory.
 - **Accessibility:** use real buttons, links and labels. Text must meet 4.5:1 contrast. Never show a status by color alone; also put it in words, like "down $8".
 

@@ -78,14 +78,19 @@ function requireDeviceUser_(key) {
  * Set the APP_URL Script Property to the app's address first.
  */
 function makeSetupLinks() {
-  var base = String(PropertiesService.getScriptProperties().getProperty('APP_URL') || '').trim();
+  var props = PropertiesService.getScriptProperties();
+  var base = String(props.getProperty('APP_URL') || '').trim();
+  // BACKEND_URL (optional): this backend's web app URL. When set, it rides along in each setup
+  // code, so a phone can use a shared copy of the app with this family's own backend.
+  var backend = String(props.getProperty('BACKEND_URL') || '').trim();
+  var suffix = backend ? '.' + Utilities.base64EncodeWebSafe(backend).replace(/=+$/, '') : '';
   if (base && base.slice(-1) !== '/') base += '/';
   var expires = new Date(Date.now() + INVITE_DAYS * 24 * 3600 * 1000).toISOString();
   var out = allowedEmails_().map(function (email) {
     var code = randomSecret_();
     var name = knownName_(email);
     insert_('Invites', { code_hash: sha256_(code), email: email, name: name, expires_at: expires, used_at: '' }, 'setup');
-    return { email: email, name: name, code: code, link: (base || '<APP_URL>/') + '#setup/' + code };
+    return { email: email, name: name, code: code + suffix, link: (base || '<APP_URL>/') + '#setup/' + code + suffix };
   });
   if (!base) Logger.log('Tip: set the APP_URL Script Property (your app address) so these become full links.');
   out.forEach(function (o) { Logger.log(o.name + ' (' + o.email + '): ' + o.link); });
@@ -96,7 +101,7 @@ function makeSetupLinks() {
 /** Swaps a setup code for a device key. Doesn't need sign-in: the code is the proof. */
 function redeemInvite_(payload) {
   if (authMode_() === 'google') throw new AuthError('signed_out', 'Phone setup links are turned off.');
-  var code = String((payload && payload.code) || '').trim().replace(/^.*#setup\//, '');
+  var code = String((payload && payload.code) || '').trim().replace(/^.*#setup\//, '').split('.')[0];
   if (code.length < 32) throw new AppError('invalid', 'That setup code isn’t complete. Copy the whole code and try again.');
   var codeHash = sha256_(code);
   return withLock_(function () {

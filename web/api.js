@@ -8,7 +8,9 @@
 
   /** opts.public: send without a sign-in token (only for setting up a phone). */
   async function call(action, payload = {}, opts = {}) {
-    const url = (window.APP_CONFIG || {}).API_URL;
+    // A phone set up with another family's code talks to that family's backend instead.
+    let url = (window.APP_CONFIG || {}).API_URL;
+    try { url = localStorage.getItem('giftlist.apiUrl') || url; } catch (e) { /* storage blocked */ }
     if (!url) throw new ApiError('not_configured', 'API_URL is not set in config.js.');
     const token = opts.public ? null : Auth.currentToken();
     if (!token && !opts.public) throw new ApiError('signed_out', 'Please sign in.');

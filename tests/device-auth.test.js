@@ -120,3 +120,15 @@ test('a device user sees the same data and sharing as with Google sign-in', () =
   assert.strictEqual(b.call(partner, 'bootstrap').data.people.length, 0);
   assert.strictEqual(b.call('adam@example.com|Adam', 'bootstrap').data.people.length, 1);
 });
+
+test('with BACKEND_URL set, setup codes carry the backend address and still work', () => {
+  const backendUrl = 'https://script.google.com/macros/s/AKfycbxExample_123/exec';
+  const b = createBackend(undefined, Object.assign({ BACKEND_URL: backendUrl }, APP));
+  const l = links(b);
+  const [code, tail] = l[0].code.split('.');
+  assert.strictEqual(Buffer.from(tail, 'base64url').toString(), backendUrl);
+  assert.ok(l[0].link.endsWith('#setup/' + l[0].code));
+  const r = b.call(null, 'redeemInvite', { code: l[0].link, label: 'iPhone' });
+  assert.ok(r.ok, JSON.stringify(r.error));
+  assert.strictEqual(code.length >= 32, true);
+});
