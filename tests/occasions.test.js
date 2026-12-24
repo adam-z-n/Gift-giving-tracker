@@ -103,3 +103,17 @@ test('a running list follows whichever of its person\'s dates is next', () => {
   d.lists.push({ id: 'teach-all', name: 'Running', person_id: 'nobody', date_id: 'all' });
   assert.strictEqual(O.occasionForList(d.lists[d.lists.length - 1], { people: {}, dates: {}, lists: {} }, TODAY).key, 'anytime');
 });
+
+test('a purchase date read back from the sheet as a timestamp does not break Buy now', () => {
+  const d = {
+    people: [{ id: 'p', name: 'Kid' }],
+    dates: [{ id: 'b', person_id: 'p', label: 'Birthday', date: '2015-01-18', repeats: 'yearly' }],
+    lists: [{ id: 'l', name: 'Birthday', person_id: 'p', date_id: 'b' }, { id: 'r', name: 'Running', person_id: 'p', date_id: 'all' }],
+    items: [{ id: 'i', list_id: 'l', name: 'Kite', on_buy_now: true, status: 'bought' },
+      { id: 'j', list_id: 'r', name: 'Book', on_buy_now: true, status: 'bought' }],
+    purchases: [{ item_id: 'i', purchased_at: '2026-12-01T05:00:00.000Z' }, { item_id: 'j', purchased_at: '2026-12-01T05:00:00.000Z' }],
+    sources: [], links: []
+  };
+  const groups = O.buyNowGroups(d, TODAY);
+  assert.strictEqual(groups.reduce((n, g) => n + g.items.length, 0), 2);
+});

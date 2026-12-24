@@ -5,7 +5,9 @@
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function parse(ymd) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
+    // Also accepts a timestamp like '2026-12-22T05:00:00.000Z' (its date part), so one odd value
+    // from the sheet can't break the app.
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(ymd || '');
     return m ? { y: +m[1], m: +m[2], d: +m[3] } : null;
   }
 
@@ -69,6 +71,7 @@
     if (repeats === 'hebrew') return nextHebrew(ymd, todayYmd);
     if (repeats !== 'yearly') return ymd;
     const t = parse(todayYmd);
+    if (!t) return null;
     for (const y of [t.y, t.y + 1]) {
       const d = p.m === 2 && p.d === 29 && !isLeap(y) ? 28 : p.d;
       const candidate = fmt(y, p.m, d);

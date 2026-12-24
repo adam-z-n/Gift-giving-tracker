@@ -53,7 +53,16 @@
       viewEl.innerHTML = '<div class="card" role="status"><strong>Loading your lists…</strong></div>';
       return;
     }
-    const v = viewFor(r);
+    let v;
+    try { v = viewFor(r); }
+    catch (e) {
+      // A screen that can't be drawn shows an error here, never the sign-in screen: the phone is still set up.
+      console.error(e);
+      viewEl.innerHTML = `<div class="card bad" role="alert"><strong>Something went wrong showing this screen</strong><span>${UI.esc(e.message)}</span>
+        <button class="link-button" type="button" data-action="retry">Try again</button></div>`;
+      lastKey = null;
+      return;
+    }
     const scroll = r.key === lastKey ? window.scrollY : 0;
     viewEl.innerHTML = v.html;
     if (v.bind) v.bind(viewEl, render);
