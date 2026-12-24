@@ -31,7 +31,7 @@ var SCHEMA = {
 };
 
 /** Columns holding calendar dates (YYYY-MM-DD), which Sheets would otherwise turn into date cells. */
-var DATE_COLUMNS = ['date'];
+var DATE_COLUMNS = ['date', 'purchased_at'];
 
 /** Full header row for a tab, in order. */
 function headersFor(tabName) {
@@ -105,7 +105,7 @@ function getSpreadsheet_(create) {
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '5';
+var SCHEMA_VERSION = '6';
 var SS_ = null;
 
 function sheet_(tab) {

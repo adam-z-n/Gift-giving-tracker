@@ -28,7 +28,7 @@ var SCHEMA = {
 };
 
 /** Columns holding calendar dates (YYYY-MM-DD), which Sheets would otherwise turn into date cells. */
-var DATE_COLUMNS = ['date'];
+var DATE_COLUMNS = ['date', 'purchased_at'];
 
 /** Full header row for a tab, in order. */
 function headersFor(tabName) {
