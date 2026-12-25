@@ -5,7 +5,7 @@
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '6';
+var SCHEMA_VERSION = '7';
 var SS_ = null;
 
 function sheet_(tab) {

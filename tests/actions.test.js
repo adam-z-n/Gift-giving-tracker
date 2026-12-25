@@ -243,3 +243,32 @@ test('opening the app reads a cached copy of the sheet, refreshed after every ch
   b.ctx.keepWarm();
   assert.strictEqual(ok(b.call(A, 'bootstrap')).lists[0].name, 'Holidays');
 });
+
+test('archiving puts a list away with its purchases, and it can come back', () => {
+  const { call } = createBackend();
+  const list = ok(call(A, 'saveList', { name: 'Christmas', date: '2026-12-25', visibility: 'shared' })).list;
+  const item = ok(call(A, 'saveItem', { list_id: list.id, name: 'Kite' })).item;
+  ok(call(A, 'markBought', { item_id: item.id, price_paid: 20 }));
+  ok(call(B, 'archiveList', { id: list.id, archived: true, archived_date: '2026-12-25' }));
+  let d = ok(call(A, 'bootstrap'));
+  assert.strictEqual(d.lists.length, 0);
+  assert.strictEqual(d.archivedLists[0].archived_date, '2026-12-25');
+  assert.deepStrictEqual([d.items.length, d.purchases.length], [1, 1]);
+
+  // A phone that still had the edit form open neither copies the list nor brings it back.
+  ok(call(A, 'saveList', { id: list.id, name: 'Christmas 2026', date: '2026-12-25', visibility: 'shared' }));
+  d = ok(call(A, 'bootstrap'));
+  assert.deepStrictEqual([d.lists.length, d.archivedLists.length, d.archivedLists[0].name], [0, 1, 'Christmas 2026']);
+
+  ok(call(A, 'archiveList', { id: list.id, archived: false }));
+  d = ok(call(A, 'bootstrap'));
+  assert.deepStrictEqual([d.lists.length, d.archivedLists.length, d.lists[0].archived_date], [1, 0, '']);
+});
+
+test('an "Only me" list can’t be archived or seen in the archive by the partner', () => {
+  const { call } = createBackend();
+  const list = ok(call(A, 'saveList', { name: 'Surprise', visibility: 'private' })).list;
+  assert.strictEqual(call(B, 'archiveList', { id: list.id, archived: true }).ok, false);
+  ok(call(A, 'archiveList', { id: list.id, archived: true }));
+  assert.strictEqual(ok(call(B, 'bootstrap')).archivedLists.length, 0);
+});

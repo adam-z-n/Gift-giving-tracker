@@ -30,6 +30,9 @@
     try { body = await res.json(); } catch (e) {
       throw new ApiError('bad_response', 'The server sent something unexpected. Is the web app deployed with access set to "Anyone"?');
     }
+    if (!body.ok && body.error && body.error.code === 'unknown_action') {
+      throw new ApiError('unknown_action', 'This needs the latest backend. Update Code.gs in Apps Script first.');
+    }
     if (!body.ok) throw new ApiError(body.error && body.error.code, (body.error && body.error.message) || 'Request failed.');
     return body.data;
   }

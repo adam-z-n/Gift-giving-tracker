@@ -80,6 +80,22 @@
     return null;
   }
 
+  /** The latest time a date came around, on or before todayYmd, or null if it hasn't yet. */
+  function lastOccurrence(ymd, repeats, todayYmd) {
+    const p = parse(ymd);
+    const t = parse(todayYmd);
+    if (!p || !t) return null;
+    if (repeats === 'hebrew') {
+      const want = hebrewDay(ymd);
+      for (let i = 0; want && i < 400; i++) {
+        const day = addDays(todayYmd, -i);
+        if (hebrewDay(day) === want) return day;
+      }
+    } else if (repeats !== 'yearly') return daysBetween(ymd, todayYmd) >= 0 ? ymd : null;
+    const thisYear = nextOccurrence(ymd, 'yearly', `${t.y}-01-01`);
+    return daysBetween(thisYear, todayYmd) >= 0 ? thisYear : nextOccurrence(ymd, 'yearly', `${t.y - 1}-01-01`);
+  }
+
   /** 'Jan 18' for dates in the coming ~10 months or this year; otherwise with the year, like 'Jun 12, 2028'. */
   function label(ymd, todayYmd) {
     const p = parse(ymd);
@@ -100,7 +116,7 @@
     return `${-days} days ago`;
   }
 
-  const api = { parse, today, daysBetween, nextOccurrence, label, countdown, hebrewDay };
+  const api = { parse, today, daysBetween, nextOccurrence, lastOccurrence, label, countdown, hebrewDay };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Dates = api;
 })(this);

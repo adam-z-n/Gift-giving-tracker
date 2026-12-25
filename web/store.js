@@ -2,7 +2,7 @@
 // Changes appear on screen at once and save in the background; if a save fails,
 // the user is told and the data is reloaded from the server.
 (function () {
-  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], items: [], purchases: [], sources: [], links: [],
+  const state = { loaded: false, me: null, users: [], people: [], dates: [], lists: [], archivedLists: [], items: [], purchases: [], sources: [], links: [],
     priceSearch: { configured: false, used: 0, limit: 250 } };
   const listeners = new Set();
   let pending = 0;
@@ -19,7 +19,7 @@
     : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
       (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
 
-  const SAVED_KEYS = ['me', 'users', 'people', 'dates', 'lists', 'items', 'purchases', 'sources', 'links', 'priceSearch'];
+  const SAVED_KEYS = ['me', 'users', 'people', 'dates', 'lists', 'archivedLists', 'items', 'purchases', 'sources', 'links', 'priceSearch'];
   let cacheTimer = null;
   function saveCache() {
     if (!state.loaded || !state.me) return;
@@ -37,7 +37,8 @@
     refreshing = true; emit();
     try {
       const d = await Api.call('bootstrap');
-      Object.assign(state, d, { loaded: true });
+      // An older backend doesn't send archivedLists.
+      Object.assign(state, { archivedLists: [] }, d, { loaded: true });
       return state;
     } finally {
       refreshing = false; emit();
@@ -82,11 +83,12 @@
   // ----- lookups -----
   const byId = (kind, id) => state[kind].find((r) => r.id === id) || null;
   const person = (id) => byId('people', id);
-  const list = (id) => byId('lists', id);
+  const list = (id) => byId('lists', id) || byId('archivedLists', id);
   const item = (id) => byId('items', id);
   const date = (id) => byId('dates', id);
   const datesFor = (personId) => state.dates.filter((d) => d.person_id === personId);
   const listsFor = (personId) => state.lists.filter((l) => l.person_id === personId);
+  const archivedFor = (personId) => state.archivedLists.filter((l) => l.person_id === personId);
   const itemsIn = (listId) => state.items.filter((i) => i.list_id === listId);
   const isMine = (row) => !!row && !!state.me && row.owner_email === state.me.email;
   const purchaseFor = (itemId) => state.purchases.find((p) => p.item_id === itemId) || null;
@@ -140,6 +142,21 @@
       .sort((a, b) => a.days - b.days)[0] || null;
   }
 
+  /**
+   * The latest day a list was for that has come (its birthday this year, say), or null.
+   * Repeating dates from before the list was made don't count.
+   */
+  function listLastDate(l) {
+    const t = Dates.today();
+    if (!l.date_id) return l.date ? Dates.lastOccurrence(l.date, 'once', t) : null;
+    const running = l.date_id === 'all';
+    const made = l.created_at ? String(l.created_at).slice(0, 10) : t;
+    return (running ? datesFor(l.person_id) : [date(l.date_id)].filter(Boolean))
+      .map((d) => ({ ymd: Dates.lastOccurrence(d.date, d.repeats, t), once: d.repeats === 'once' }))
+      .filter((o) => o.ymd && ((o.once && !running) || o.ymd >= made))
+      .map((o) => o.ymd).sort().pop() || null;
+  }
+
   // ----- changes -----
   async function savePerson(fields) {
     const isNew = !fields.id;
@@ -155,13 +172,14 @@
   }
 
   async function deletePerson(id) {
-    const listIds = listsFor(id).map((l) => l.id);
+    const listIds = listsFor(id).concat(archivedFor(id)).map((l) => l.id);
     const itemIds = state.items.filter((i) => listIds.includes(i.list_id)).map((i) => i.id);
     drop('purchases', (p) => itemIds.includes(p.item_id));
     drop('sources', (x) => itemIds.includes(x.item_id));
     drop('links', (x) => itemIds.includes(x.item_id));
     drop('items', (i) => listIds.includes(i.list_id));
     drop('lists', (l) => l.person_id === id);
+    drop('archivedLists', (l) => l.person_id === id);
     drop('dates', (d) => d.person_id === id);
     drop('people', (p) => p.id === id);
     emit();
@@ -182,6 +200,24 @@
     return commit('deleteDate', { id });
   }
 
+  /** Files a list row under lists or archivedLists, whichever it belongs in now. */
+  function putList(row) {
+    const full = Object.assign({}, list(row.id), row);
+    const to = full.archived === true ? 'archivedLists' : 'lists';
+    drop(to === 'lists' ? 'archivedLists' : 'lists', (l) => l.id === row.id);
+    upsert(to, full);
+  }
+
+  /** Puts a list away under the day it was for, or brings it back. */
+  function archiveList(id, on) {
+    const l = list(id);
+    if (!l) return;
+    const next = l.date_id === 'all' ? null : listDate(l);
+    const day = on ? listLastDate(l) || (next && next.ymd) || Dates.today() : '';
+    putList({ id, archived: on, archived_date: day }); emit();
+    commit('archiveList', { id, archived: on, archived_date: day }, (d) => { putList(d.list); emit(); }).catch(noop);
+  }
+
   /** fields: { id?, name, person_id, visibility, date_id?, date?, date_label?, new_date? } */
   async function saveList(fields) {
     const isNew = !fields.id;
@@ -197,16 +233,16 @@
       row.date_label = tempDate.label;
       const payload = Object.assign({}, row, { date_id: '' });
       delete row.new_date;
-      upsert('lists', row); emit();
+      putList(row); emit();
       commit('saveList', payload, (d) => {
         drop('dates', (x) => x.id === tempDate.id);
         d.dates.forEach((x) => upsert('dates', x));
-        upsert('lists', d.list); emit();
+        putList(d.list); emit();
       }).catch(noop);
       return row;
     }
-    upsert('lists', row); emit();
-    commit('saveList', row, (d) => { d.dates.forEach((x) => upsert('dates', x)); upsert('lists', d.list); emit(); }).catch(noop);
+    putList(row); emit();
+    commit('saveList', row, (d) => { d.dates.forEach((x) => upsert('dates', x)); putList(d.list); emit(); }).catch(noop);
     return row;
   }
 
@@ -217,6 +253,7 @@
     drop('links', (x) => itemIds.includes(x.item_id));
     drop('items', (i) => i.list_id === id);
     drop('lists', (l) => l.id === id);
+    drop('archivedLists', (l) => l.id === id);
     emit();
     return commit('deleteList', { id });
   }
@@ -341,10 +378,10 @@
     state, subscribe, load, loadCached, clearCache, uuid,
     isSaving: () => pending > 0,
     isRefreshing: () => refreshing,
-    person, list, item, date, datesFor, listsFor, itemsIn, isMine, nameOf, listDate, personNextDate,
+    person, list, item, date, datesFor, listsFor, archivedFor, itemsIn, isMine, nameOf, listDate, listLastDate, personNextDate,
     purchaseFor, otherUsers, sourcesFor, bestSource, linksFor, linkSource, shoppingSourcesFor, searchPrices, lookupLink,
     checkLinkPrice, setLinkPrice,
-    savePerson, deletePerson, saveDate, deleteDate, saveList, deleteList, saveItem, deleteItem,
+    savePerson, deletePerson, saveDate, deleteDate, saveList, archiveList, deleteList, saveItem, deleteItem,
     setBuyNow, markBought, unmarkBought
   };
 })();

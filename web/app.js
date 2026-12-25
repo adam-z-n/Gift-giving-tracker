@@ -10,6 +10,7 @@
   // ---------- routing ----------
   // #buy  #lists  #people  #ideas  #person/new  #person/:id  #person/:id/edit  #date/new?person=  #date/:id/edit
   // #list/new?person=  #list/:id  #list/:id/edit  #item/new?list=  #item/:id (add, view and edit in one; ?find=1 searches stores)
+  // #archived?person= (lists put away, by year)
   // #bought/:itemId?from=buy|list (purchase details)
   function route() {
     const raw = location.hash.replace(/^#/, '') || 'buy';
@@ -38,6 +39,7 @@
       case 'person': return r.isNew || r.sub === 'edit' ? V.personForm(r.id, r.query) : V.personView(r.id);
       case 'date': return V.dateForm(r.id, r.query);
       case 'list': return r.isNew || r.sub === 'edit' ? V.listForm(r.id, r.query) : V.listView(r.id);
+      case 'archived': return V.archivedView(r.query);
       case 'item': return V.itemPage(r.id, r.query);
       case 'bought': return V.boughtForm(r.id, r.query);
       default: return V.listsTab();

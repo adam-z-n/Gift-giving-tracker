@@ -139,7 +139,7 @@ function findVisiblePerson_(db, id, email) {
 }
 
 function findVisibleList_(db, id, email) {
-  var l = db.Lists.filter(function (r) { return r.id === id && !r.archived; })[0];
+  var l = db.Lists.filter(function (r) { return r.id === id; })[0];
   if (!canSeeList_(l, indexById_(db.People), email)) throw notFound_('list');
   return l;
 }
@@ -172,6 +172,7 @@ var DATA_ACTIONS = {
       people: v.people.map(clean_),
       dates: v.dates.map(clean_),
       lists: v.lists.map(clean_),
+      archivedLists: v.archivedLists.map(clean_),
       items: v.items.map(clean_),
       purchases: v.purchases.map(clean_),
       sources: v.sources.map(clean_),
@@ -248,7 +249,7 @@ var DATA_ACTIONS = {
   saveList: function (l, user) {
     var name = text_(l.name, 'List name', 80, true);
     var db = loadAll_();
-    var existing = l.id ? db.Lists.filter(function (r) { return r.id === l.id && !r.archived; })[0] : null;
+    var existing = l.id ? db.Lists.filter(function (r) { return r.id === l.id; })[0] : null;
     if (existing && !canSeeList_(existing, indexById_(db.People), user.email)) throw notFound_('list');
 
     var personId = l.person_id ? String(l.person_id) : '';
@@ -263,7 +264,7 @@ var DATA_ACTIONS = {
     }
 
     var fields = { name: name, person_id: personId, visibility: sharing.visibility, owner_email: sharing.owner_email,
-      date_id: '', date: '', date_label: '', archived: false };
+      date_id: '', date: '', date_label: '' };
 
     if (l.new_date && person) {
       var nd = cleanDate_(l.new_date);
@@ -286,9 +287,20 @@ var DATA_ACTIONS = {
 
     var saved = existing
       ? update_('Lists', existing.id, fields)
-      : insert_('Lists', Object.assign({ id: l.id }, fields), user.email);
+      : insert_('Lists', Object.assign({ id: l.id, archived: false }, fields), user.email);
     var dates = fields.date_id ? readAll_('Dates').filter(function (d) { return d.id === fields.date_id; }).map(clean_) : [];
     return { list: clean_(saved), dates: dates };
+  },
+
+  /**
+   * Puts a list away, or brings it back. Its items and purchases stay as they are.
+   * Payload: { id, archived, archived_date? } (archived_date: the day the list was for; today if left out)
+   */
+  archiveList: function (l, user) {
+    var on = l.archived === true;
+    var day = on ? ymd_(l.archived_date, 'Date', false) || todayYmd_() : '';
+    var list = findVisibleList_(loadAll_(), l.id, user.email);
+    return { list: clean_(update_('Lists', list.id, { archived: on, archived_date: day })) };
   },
 
   deleteList: function (l, user) {

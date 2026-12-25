@@ -12,7 +12,8 @@ var SCHEMA = {
   People: ['name', 'likes', 'sizes', 'has', 'avoid', 'visibility', 'owner_email'],
   Dates: ['person_id', 'label', 'date', 'repeats'],
   // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
-  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
+  // archived_date is the day an archived list was for (this year's birthday, say), so it can be filed by year.
+  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id', 'archived_date'],
   // url mirrors the item's first link; description is shown as "Notes"; assignee is who's getting it
   // (an email for one of us, or a typed name like "Grandma"; blank = not assigned).
   Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query', 'assignee'],
@@ -31,7 +32,7 @@ var SCHEMA = {
 };
 
 /** Columns holding calendar dates (YYYY-MM-DD), which Sheets would otherwise turn into date cells. */
-var DATE_COLUMNS = ['date', 'purchased_at'];
+var DATE_COLUMNS = ['date', 'purchased_at', 'archived_date'];
 
 /** Full header row for a tab, in order. */
 function headersFor(tabName) {
@@ -105,7 +106,7 @@ function getSpreadsheet_(create) {
  */
 
 /** Bump this when SCHEMA changes; the next request then adds any missing tabs and columns once. */
-var SCHEMA_VERSION = '6';
+var SCHEMA_VERSION = '7';
 var SS_ = null;
 
 function sheet_(tab) {
@@ -353,8 +354,11 @@ function visibleData_(db, email) {
   var people = db.People.filter(function (p) { return canSeePerson_(p, email); });
   var seenPeople = indexById_(people);
   var dates = db.Dates.filter(function (d) { return !!seenPeople[d.person_id]; });
-  var lists = db.Lists.filter(function (l) { return !l.archived && canSeeList_(l, peopleById, email); });
-  var seenLists = indexById_(lists);
+  var allLists = db.Lists.filter(function (l) { return canSeeList_(l, peopleById, email); });
+  // Archived lists go separately, so phones on an older front end never show them as current.
+  var lists = allLists.filter(function (l) { return !l.archived; });
+  var archivedLists = allLists.filter(function (l) { return !!l.archived; });
+  var seenLists = indexById_(allLists);
   var items = db.Items.filter(function (i) { return !!seenLists[i.list_id]; });
   var seenItems = indexById_(items);
   var purchases = (db.Purchases || []).filter(function (p) { return !!seenItems[p.item_id]; });
@@ -362,7 +366,7 @@ function visibleData_(db, email) {
   var seenSources = indexById_(sources);
   var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
   var links = (db.Links || []).filter(function (l) { return !!seenItems[l.item_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
+  return { people: people, dates: dates, lists: lists, archivedLists: archivedLists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
 }
 
 /**
@@ -648,7 +652,7 @@ function findVisiblePerson_(db, id, email) {
 }
 
 function findVisibleList_(db, id, email) {
-  var l = db.Lists.filter(function (r) { return r.id === id && !r.archived; })[0];
+  var l = db.Lists.filter(function (r) { return r.id === id; })[0];
   if (!canSeeList_(l, indexById_(db.People), email)) throw notFound_('list');
   return l;
 }
@@ -681,6 +685,7 @@ var DATA_ACTIONS = {
       people: v.people.map(clean_),
       dates: v.dates.map(clean_),
       lists: v.lists.map(clean_),
+      archivedLists: v.archivedLists.map(clean_),
       items: v.items.map(clean_),
       purchases: v.purchases.map(clean_),
       sources: v.sources.map(clean_),
@@ -757,7 +762,7 @@ var DATA_ACTIONS = {
   saveList: function (l, user) {
     var name = text_(l.name, 'List name', 80, true);
     var db = loadAll_();
-    var existing = l.id ? db.Lists.filter(function (r) { return r.id === l.id && !r.archived; })[0] : null;
+    var existing = l.id ? db.Lists.filter(function (r) { return r.id === l.id; })[0] : null;
     if (existing && !canSeeList_(existing, indexById_(db.People), user.email)) throw notFound_('list');
 
     var personId = l.person_id ? String(l.person_id) : '';
@@ -772,7 +777,7 @@ var DATA_ACTIONS = {
     }
 
     var fields = { name: name, person_id: personId, visibility: sharing.visibility, owner_email: sharing.owner_email,
-      date_id: '', date: '', date_label: '', archived: false };
+      date_id: '', date: '', date_label: '' };
 
     if (l.new_date && person) {
       var nd = cleanDate_(l.new_date);
@@ -795,9 +800,20 @@ var DATA_ACTIONS = {
 
     var saved = existing
       ? update_('Lists', existing.id, fields)
-      : insert_('Lists', Object.assign({ id: l.id }, fields), user.email);
+      : insert_('Lists', Object.assign({ id: l.id, archived: false }, fields), user.email);
     var dates = fields.date_id ? readAll_('Dates').filter(function (d) { return d.id === fields.date_id; }).map(clean_) : [];
     return { list: clean_(saved), dates: dates };
+  },
+
+  /**
+   * Puts a list away, or brings it back. Its items and purchases stay as they are.
+   * Payload: { id, archived, archived_date? } (archived_date: the day the list was for; today if left out)
+   */
+  archiveList: function (l, user) {
+    var on = l.archived === true;
+    var day = on ? ymd_(l.archived_date, 'Date', false) || todayYmd_() : '';
+    var list = findVisibleList_(loadAll_(), l.id, user.email);
+    return { list: clean_(update_('Lists', list.id, { archived: on, archived_date: day })) };
   },
 
   deleteList: function (l, user) {
