@@ -31,7 +31,7 @@ const data = () => ({
 test('groups shortlisted items by occasion: soonest first, then Anytime, then passed', () => {
   const g = O.buyNowGroups(data(), TODAY);
   assert.deepStrictEqual(g.map((x) => x.title), ['Christmas', 'Our kid’s Birthday', 'Anytime', 'Recital']);
-  assert.deepStrictEqual(g[0].items.map((x) => x.item.name), ['Marble run', 'Projector'], 'bought items sort last');
+  assert.deepStrictEqual(g[0].items.map((x) => x.item.name), ['Marble run'], 'bought items are counted, not listed');
   assert.deepStrictEqual([g[0].toBuy, g[0].bought, g[0].spent], [1, 1, 27.5]);
   assert.strictEqual(g[1].days, 42);
 });
@@ -41,11 +41,12 @@ test('items not on Buy now are left out', () => {
   assert.ok(!names.includes('Not shortlisted'));
 });
 
-test('bought items stay until the occasion passes', () => {
+test('a bought item leaves the shortlist but counts until the occasion passes', () => {
   const d = data();
-  assert.strictEqual(O.buyNowGroups(d, '2026-12-25')[0].bought, 1, 'still there on the day');
+  assert.strictEqual(O.buyNowGroups(d, '2026-12-25')[0].bought, 1, 'still counted on the day');
+  assert.ok(!O.buyNowGroups(d, TODAY).some((g) => g.items.some((i) => i.item.id === 'i2')), 'not listed');
   const after = O.buyNowGroups(d, '2026-12-26');
-  assert.ok(!after.some((g) => g.items.some((i) => i.item.id === 'i2')), 'gone the day after');
+  assert.strictEqual(after.find((g) => g.title === 'Christmas').bought, 0, 'not counted the day after');
 });
 
 test('a bought gift for a yearly date doesn’t come back next year', () => {
@@ -93,11 +94,13 @@ test('a running list follows whichever of its person\'s dates is next', () => {
   d.items.push({ id: 'g1', list_id: 'gma-all', name: 'Scarf', on_buy_now: true, status: 'open' },
     { id: 'g2', list_id: 'gma-all', name: 'Tea', on_buy_now: true, status: 'bought' });
   d.purchases.push({ item_id: 'g2', purchased_at: '2026-12-05', paid_by: 'adam@example.com', price_paid: 12 });
-  // Before Christmas: it groups under Grandma's Christmas, and the purchase shows.
+  // Before Christmas: it groups under Grandma's Christmas, and the purchase counts.
   let g = O.buyNowGroups(d, TODAY).find((x) => x.key === 'date:gma-xmas');
-  assert.deepStrictEqual(g.items.map((x) => x.item.name), ['Scarf', 'Tea']);
+  assert.deepStrictEqual(g.items.map((x) => x.item.name), ['Scarf']);
+  assert.strictEqual(g.bought, 1);
   // After Christmas: it moves to her birthday, and the Christmas purchase drops off.
   g = O.buyNowGroups(d, '2026-12-27').find((x) => x.key === 'date:gma-bday');
+  assert.strictEqual(g.bought, 0);
   assert.deepStrictEqual(g.items.map((x) => x.item.name), ['Scarf']);
   // No dates at all: anytime.
   d.lists.push({ id: 'teach-all', name: 'Running', person_id: 'nobody', date_id: 'all' });
@@ -115,5 +118,5 @@ test('a purchase date read back from the sheet as a timestamp does not break Buy
     sources: [], links: []
   };
   const groups = O.buyNowGroups(d, TODAY);
-  assert.strictEqual(groups.reduce((n, g) => n + g.items.length, 0), 2);
+  assert.strictEqual(groups.reduce((n, g) => n + g.bought, 0), 2);
 });

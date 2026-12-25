@@ -106,8 +106,11 @@
     return f;
   }
 
-  /** One tap on the round check marks an item purchased (nothing else needed), or undoes it. */
-  function bindRowActions(root) {
+  /**
+   * One tap on the round check marks an item purchased (nothing else needed), or undoes it.
+   * opts.undo: offer Undo, for screens the item disappears from.
+   */
+  function bindRowActions(root, opts = {}) {
     root.querySelectorAll('[data-star]').forEach((b) => b.addEventListener('click', () => {
       const it = S.item(b.dataset.star);
       if (it) S.setBuyNow(it.id, !(it.on_buy_now === true));
@@ -117,6 +120,7 @@
       if (!it) return;
       if (it.status !== 'bought') {
         S.markBought(it.id, quickPurchase(it));
+        if (opts.undo) toast(`“${it.name}” purchased.`, { label: 'Undo', run: () => S.unmarkBought(it.id) });
         return;
       }
       const pur = S.purchaseFor(it.id);
@@ -701,7 +705,7 @@
         ${field('notes', 'Notes', it ? it.description : '', { textarea: true, rows: 3, placeholder: 'Size, color, the exact set…' })}
       </form>
       <div class="band" style="margin-top:16px">
-        <label class="r" for="buynow" ${archived ? 'hidden' : ''}><span class="r-main"><span class="r-title">On Buy now</span><span class="r-sub">Shortlist it to buy soon</span></span>
+        <label class="r" for="buynow" ${archived || bought ? 'hidden' : ''}><span class="r-main"><span class="r-title">On Buy now</span><span class="r-sub">Shortlist it to buy soon</span></span>
           <span class="switch"><input type="checkbox" role="switch" id="buynow" ${it && it.on_buy_now === true ? 'checked' : ''}><span></span></span></label>
         <label class="r" for="purchased"><span class="r-main"><span class="r-title">Purchased</span><span class="r-sub">Stays on the list, checked off</span></span>
           <span class="switch"><input type="checkbox" role="switch" id="purchased" ${bought ? 'checked' : ''}><span></span></span></label>
@@ -1038,7 +1042,8 @@
     const today = Dates.today();
     const data = S.state;
     const cards = Occasions.upcoming(data, today, 2);
-    const groups = Occasions.buyNowGroups(data, today);
+    const all = Occasions.buyNowGroups(data, today);
+    const groups = all.filter((g) => g.items.length);
     const countdowns = cards.length ? `<div class="countdowns">${cards.map((c) => `
         <div class="countdown">
           <span class="countdown-when">${esc(Dates.countdown(c.days).replace(/^in /, 'In '))}</span>
@@ -1048,12 +1053,12 @@
     const html = header('Buy now', { meta: 'Your shortlist from every list', extra: countdowns })
       + (groups.length ? groups.map((g) => section(`${esc(g.title)}${g.ymd ? ` · ${esc(Dates.label(g.ymd, today))}` : ''}`,
         g.spent ? `<span class="sec-end">Spent ${esc(money(g.spent))}</span>` : (g.days !== null && g.days < 0 ? '<span class="sec-end">Passed</span>' : ''))
-        + band(g.items.map(({ item, list, bought }) => row({ href: `#item/${item.id}`, title: esc(item.name),
+        + band(g.items.map(({ item, list }) => row({ href: `#item/${item.id}`, title: esc(item.name),
           sub: statusLine(item, { prefix: listName(list, { plain: true }), showUnassigned: true }),
-          right: (bought ? '' : starButton(item)) + tickButton(item) })))).join('')
-        : section('Nothing shortlisted yet') + band([], 'Open a list and tap the star on the items you want to buy soon.')
+          right: starButton(item) + tickButton(item) })))).join('')
+        : section(all.length ? 'All purchased' : 'Nothing shortlisted yet') + band([], 'Open a list and tap the star on the items you want to buy soon.')
           + '<a class="button secondary wide primary" href="#lists">Go to your lists</a>');
-    return { html, bind: bindRowActions };
+    return { html, bind: (root) => bindRowActions(root, { undo: true }) };
   }
 
   // ---------- Ideas ----------

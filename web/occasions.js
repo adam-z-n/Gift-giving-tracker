@@ -43,7 +43,7 @@
     return { key: 'anytime', title: 'Anytime', ymd: null, days: null, date: null };
   }
 
-  /** Should a bought item still show (crossed out) on Buy now? Until its occasion passes. */
+  /** Does a bought item still count towards its occasion ("1 done", "Spent")? Until the occasion passes. */
   function stillShowBought(occasion, purchase, today) {
     const boughtOn = (purchase && purchase.purchased_at) || today;
     if (!occasion.date) return D.daysBetween(boughtOn, today) <= BOUGHT_ANYTIME_DAYS;
@@ -65,7 +65,8 @@
 
   /**
    * Shortlisted items grouped by occasion: soonest first, then "Anytime", then occasions already passed.
-   * Each group: { key, title, ymd, days, items: [{ item, list, purchase, bought }], toBuy, bought, spent }
+   * Items leave the shortlist once bought: they're only counted, in bought and spent.
+   * Each group: { key, title, ymd, days, items: [{ item, list }], toBuy, bought, spent }
    */
   function buyNowGroups(data, today) {
     const { idx, purchaseFor } = build(data, today);
@@ -78,14 +79,13 @@
       const purchase = purchaseFor[item.id] || null;
       if (bought && !stillShowBought(occ, purchase, today)) return;
       const g = groups[occ.key] || (groups[occ.key] = Object.assign({ items: [], toBuy: 0, bought: 0, spent: 0 }, occ));
-      g.items.push({ item, list, purchase, bought });
       // "Spent" counts what we paid; gifts paid for by someone else (paid_by is a name, not one of our emails) are left out.
       const ours = purchase && String(purchase.paid_by || '').includes('@');
-      if (bought) { g.bought++; if (ours) g.spent += Number(purchase.price_paid) || 0; } else g.toBuy++;
+      if (bought) { g.bought++; if (ours) g.spent += Number(purchase.price_paid) || 0; } else { g.toBuy++; g.items.push({ item, list }); }
     });
     const rank = (g) => (g.key === 'anytime' ? [1, 0] : g.days >= 0 ? [0, g.days] : [2, -g.days]);
     return Object.values(groups)
-      .map((g) => Object.assign(g, { items: g.items.sort((a, b) => Number(a.bought) - Number(b.bought) || a.item.name.localeCompare(b.item.name)) }))
+      .map((g) => Object.assign(g, { items: g.items.sort((a, b) => a.item.name.localeCompare(b.item.name)) }))
       .sort((a, b) => { const ra = rank(a), rb = rank(b); return ra[0] - rb[0] || ra[1] - rb[1]; });
   }
 
