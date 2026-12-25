@@ -36,8 +36,11 @@ function visibleData_(db, email) {
   var people = db.People.filter(function (p) { return canSeePerson_(p, email); });
   var seenPeople = indexById_(people);
   var dates = db.Dates.filter(function (d) { return !!seenPeople[d.person_id]; });
-  var lists = db.Lists.filter(function (l) { return !l.archived && canSeeList_(l, peopleById, email); });
-  var seenLists = indexById_(lists);
+  var allLists = db.Lists.filter(function (l) { return canSeeList_(l, peopleById, email); });
+  // Archived lists go separately, so phones on an older front end never show them as current.
+  var lists = allLists.filter(function (l) { return !l.archived; });
+  var archivedLists = allLists.filter(function (l) { return !!l.archived; });
+  var seenLists = indexById_(allLists);
   var items = db.Items.filter(function (i) { return !!seenLists[i.list_id]; });
   var seenItems = indexById_(items);
   var purchases = (db.Purchases || []).filter(function (p) { return !!seenItems[p.item_id]; });
@@ -45,7 +48,7 @@ function visibleData_(db, email) {
   var seenSources = indexById_(sources);
   var priceHistory = (db.PriceHistory || []).filter(function (h) { return !!seenSources[h.source_id]; });
   var links = (db.Links || []).filter(function (l) { return !!seenItems[l.item_id]; });
-  return { people: people, dates: dates, lists: lists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
+  return { people: people, dates: dates, lists: lists, archivedLists: archivedLists, items: items, purchases: purchases, sources: sources, priceHistory: priceHistory, links: links };
 }
 
 /**

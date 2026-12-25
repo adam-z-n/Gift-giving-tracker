@@ -45,3 +45,14 @@ test('Jewish-calendar dates move each year: Hanukkah\'s first night', () => {
   assert.strictEqual(D.nextOccurrence('2026-12-04', 'hebrew', '2026-12-16'), '2027-12-24');
   assert.strictEqual(D.nextOccurrence('2026-12-04', 'hebrew', '2028-01-01'), '2028-12-12');
 });
+
+test('lastOccurrence finds the latest time a date came around', () => {
+  assert.strictEqual(D.lastOccurrence('2016-01-18', 'yearly', '2026-12-25'), '2026-01-18');
+  assert.strictEqual(D.lastOccurrence('2016-12-31', 'yearly', '2026-12-25'), '2025-12-31');
+  assert.strictEqual(D.lastOccurrence('2016-12-25', 'yearly', '2026-12-25'), '2026-12-25', 'today counts');
+  assert.strictEqual(D.lastOccurrence('2016-02-29', 'yearly', '2026-12-25'), '2026-02-28');
+  assert.strictEqual(D.lastOccurrence('2026-06-12', 'once', '2026-12-25'), '2026-06-12');
+  assert.strictEqual(D.lastOccurrence('2027-06-12', 'once', '2026-12-25'), null);
+  const next = D.nextOccurrence('2025-12-14', 'hebrew', '2026-01-01');
+  assert.strictEqual(D.lastOccurrence('2025-12-14', 'hebrew', '2026-12-25'), next);
+});

@@ -103,6 +103,10 @@ Until the key is there, the app says price search isn't set up and saves items a
 - **Your own links don't use searches.** An item can have several links. Turn on **Track price** for a link and the app reads the price from that store's page. **Check price** reads it again. If a store hides its price, you'll be asked to type the price you see.
 - **Pasting a link** fills in the name and the search words for you. The app reads the product name from the link, then reads the store page's title once, for free (no searches used), to get the exact name. Some stores block that; then the name comes from the link's own words, so check it reads right. Offers from the link's store are marked **Your link** and ticked, and loosely related results are tucked behind **Show looser matches**.
 
+## Archiving old lists
+
+Once a list's day has passed, open it and tap **Archive** (or **Edit → Archive list** at any time). It disappears from the everyday screens, for both of you if it's shared. To look back, tap **Archived lists** at the bottom of the Lists tab, or on a person's page. Lists are grouped by year, with what was bought. **Move back to Lists** undoes it.
+
 ## Phone setup links (how sign-in works now)
 
 Phones don't sign in with Google. Each phone is **set up once** with a private, one-time setup link and then stays connected. Google sign-in is still built in, so switching back is a one-line change (see below).

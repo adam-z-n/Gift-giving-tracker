@@ -50,8 +50,9 @@ test('Partner never receives Adam’s "Only me" people, their lists, dates or it
   assert.deepStrictEqual(ids(v.items), ['i1', 'i3', 'i4']);
 });
 
-test('archived lists are hidden from everyone', () => {
+test('archived lists are kept apart from current ones', () => {
   assert.ok(!ids(s.visibleData_(db, A).lists).includes('l-archived'));
+  assert.ok(ids(s.visibleData_(db, A).archivedLists).includes('l-archived'));
 });
 
 test('a list for an "Only me" person is forced to "Only me", owned by the person’s owner', () => {

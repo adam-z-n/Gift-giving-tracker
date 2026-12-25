@@ -9,7 +9,8 @@ var SCHEMA = {
   People: ['name', 'likes', 'sizes', 'has', 'avoid', 'visibility', 'owner_email'],
   Dates: ['person_id', 'label', 'date', 'repeats'],
   // date_id links a list to one of its person's dates; otherwise date/date_label hold its own date.
-  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id'],
+  // archived_date is the day an archived list was for (this year's birthday, say), so it can be filed by year.
+  Lists: ['name', 'person_id', 'date', 'date_label', 'visibility', 'owner_email', 'archived', 'date_id', 'archived_date'],
   // url mirrors the item's first link; description is shown as "Notes"; assignee is who's getting it
   // (an email for one of us, or a typed name like "Grandma"; blank = not assigned).
   Items: ['list_id', 'name', 'description', 'url', 'target_price', 'watch', 'on_buy_now', 'status', 'added_by', 'search_query', 'assignee'],
@@ -28,7 +29,7 @@ var SCHEMA = {
 };
 
 /** Columns holding calendar dates (YYYY-MM-DD), which Sheets would otherwise turn into date cells. */
-var DATE_COLUMNS = ['date', 'purchased_at'];
+var DATE_COLUMNS = ['date', 'purchased_at', 'archived_date'];
 
 /** Full header row for a tab, in order. */
 function headersFor(tabName) {

@@ -170,8 +170,58 @@
       + section('Soonest first')
       + band(lists.map((l) => row({ href: `#list/${l.id}`, title: listName(l),
         sub: dateBits(S.listDate(l)).concat(listCounts(l)).join(' · '), right: sharingWord(l) + SVG.chev })),
-      'A list can be for a person (like a birthday) or for anything (like teacher gifts).');
+      'A list can be for a person (like a birthday) or for anything (like teacher gifts).')
+      + archivedLink(S.state.archivedLists);
     return { html };
+  }
+
+  // ---------- Archived lists: put away once their day has passed, by year ----------
+  const fullDate = (ymd) => (Dates.parse(ymd) ? `${Dates.label(ymd, ymd)}, ${ymd.slice(0, 4)}` : '');
+
+  /** The way in to archived lists, shown only when there are some. */
+  function archivedLink(lists, personId) {
+    if (!lists.length) return '';
+    return `<div style="margin-top:24px">${band([row({ href: `#archived${personId ? `?person=${personId}` : ''}`, title: 'Archived lists',
+      sub: plural(lists.length, 'list'), right: SVG.chev })])}</div>`;
+  }
+
+  function archivedView(query) {
+    const p = query.person ? S.person(query.person) : null;
+    const lists = [...(p ? S.archivedFor(p.id) : S.state.archivedLists)]
+      .sort((a, b) => String(b.archived_date).localeCompare(String(a.archived_date)) || a.name.localeCompare(b.name));
+    const years = [...new Set(lists.map((l) => String(l.archived_date).slice(0, 4)))];
+    const html = header(p ? `${esc(p.name)}: archived lists` : 'Archived lists', { meta: plural(lists.length, 'list'),
+      right: `<a class="hdr-link" href="${p ? `#person/${esc(p.id)}` : '#lists'}">Close</a>` })
+      + (lists.length ? years.map((y) => section(esc(y) || 'No date') + band(lists.filter((l) => String(l.archived_date).slice(0, 4) === y)
+        .map((l) => row({ href: `#list/${l.id}`, title: p ? esc(l.name) : listName(l),
+          sub: [esc(Dates.label(l.archived_date, l.archived_date))].concat(listCounts(l)).filter(Boolean).join(' · '), right: SVG.chev })))).join('')
+        : band([], 'Nothing archived yet. Open a list and tap Edit to archive it.'));
+    return { html };
+  }
+
+  /** An archived list: what was purchased, then what wasn't. Items still open, for the details. */
+  function archivedListView(l) {
+    const p = l.person_id ? S.person(l.person_id) : null;
+    const all = S.itemsIn(l.id).sort((a, b) => a.name.localeCompare(b.name));
+    const bought = all.filter((i) => i.status === 'bought');
+    const rest = all.filter((i) => i.status !== 'bought');
+    const itemRow = (i) => row({ href: `#item/${i.id}`, title: esc(i.name), sub: statusLine(i), right: SVG.chev });
+    const html = header(listName(l), { meta: ['Archived', esc(fullDate(l.archived_date)), l.visibility === 'shared' ? 'Shared' : 'Only me'].filter(Boolean).join(' · '),
+      right: `<a class="hdr-link" href="#archived${p ? `?person=${esc(p.id)}` : ''}">Close</a>` })
+      + section(`Purchased · ${bought.length}`) + (bought.length ? band(bought.map(itemRow)) : '')
+      + (rest.length ? section(`Not purchased · ${rest.length}`) + band(rest.map(itemRow)) : '')
+      + '<div class="body"><button class="button secondary wide" type="button" data-restore>Move back to Lists</button></div>';
+    const bind = (root) => root.querySelector('[data-restore]').addEventListener('click', () => {
+      S.archiveList(l.id, false);
+      toast(`“${l.name}” is back in Lists.`);
+    });
+    return { html, bind };
+  }
+
+  function archiveWithUndo(l) {
+    S.archiveList(l.id, true);
+    toast(`“${l.name}” archived.`, { label: 'Undo', run: () => S.archiveList(l.id, false) });
+    location.hash = '#lists';
   }
 
   // ---------- People tab: shared, then only me, each A to Z ----------
@@ -216,6 +266,7 @@
       + section('Lists', `<a href="#list/new?person=${esc(id)}">+ New list</a>`)
       + band(lists.map((l) => row({ href: `#list/${l.id}`, title: esc(l.name), sub: dateBits(S.listDate(l)).slice(0, 1).concat(listCounts(l)).join(' · '), right: SVG.chev })),
         `No lists for ${esc(p.name)} yet.`)
+      + archivedLink(S.archivedFor(id), id)
       + `<button class="button secondary wide primary" type="button" disabled aria-describedby="ideas-later">Get ideas for ${esc(p.name)}</button>
          <p class="hint center" id="ideas-later">Gift ideas arrive in a later update.</p>`;
     return { html };
@@ -259,7 +310,7 @@
       });
       const del = root.querySelector('[data-delete]');
       if (del) del.addEventListener('click', () => {
-        const lists = S.listsFor(p.id);
+        const lists = S.listsFor(p.id).concat(S.archivedFor(p.id));
         const items = lists.reduce((n, l) => n + S.itemsIn(l.id).length, 0);
         const parts = [`${S.datesFor(p.id).length} date(s)`, `${lists.length} list(s)`, `${items} item(s)`];
         if (!confirm(`Delete ${p.name}? This also deletes their ${parts.join(', ')}. This can’t be undone.`)) return;
@@ -402,6 +453,8 @@
             : p ? `Starts the same as ${p.name}’s profile.` : (shared ? 'You both can see and edit this.' : 'Only you can see this.') })}
         ${formError()}
         <button class="button wide" type="submit">${l ? 'Save' : 'Create list'}</button>
+        ${l && !l.archived ? `<button class="button secondary wide" type="button" data-archive>Archive list</button>
+          <p class="hint center">Puts it away with its items and purchases. Find it later under Archived lists.</p>` : ''}
         ${l ? '<button class="button danger wide" type="button" data-delete>Delete list</button>' : ''}
       </form>`;
 
@@ -447,6 +500,8 @@
         listDraft = null;
         S.saveList(payload).then((row) => { location.hash = `#list/${row.id}`; });
       });
+      const arch = root.querySelector('[data-archive]');
+      if (arch) arch.addEventListener('click', () => { listDraft = null; archiveWithUndo(l); });
       const del = root.querySelector('[data-delete]');
       if (del) del.addEventListener('click', () => {
         const n = S.itemsIn(l.id).length;
@@ -464,8 +519,13 @@
   function listView(id) {
     const l = S.list(id);
     if (!l) return notFound('list');
+    if (l.archived === true) return archivedListView(l);
     const p = l.person_id ? S.person(l.person_id) : null;
     const d = S.listDate(l);
+    // Once the day has passed, offer to put the list away (for 60 days if the date repeats). Running lists carry on.
+    const last = l.date_id === 'all' ? null : S.listLastDate(l);
+    const ago = last ? Dates.daysBetween(last, Dates.today()) : 0;
+    const passed = ago > 0 && (ago <= 60 || !d || d.days < 0);
     const all = S.itemsIn(id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     const ideas = all.filter((i) => i.status !== 'bought' && !i.assignee);
     const getting = all.filter((i) => i.status !== 'bought' && i.assignee);
@@ -477,12 +537,18 @@
       right: (i.status === 'bought' ? '' : starButton(i)) + tickButton(i) });
     const html = header(title, { meta: `${when} · ${l.visibility === 'shared' ? 'Shared' : 'Only me'}`,
       right: `<a class="hdr-link" href="#list/${esc(id)}/edit">Edit</a>` })
+      + (passed ? `<div class="band"><div class="r"><span class="r-main"><span class="r-title">${esc(Dates.label(last, Dates.today()))} has passed</span><span class="r-sub">Put this list away? You can look back at it anytime.</span></span>
+        <button class="button secondary slim" type="button" data-archive>Archive</button></div></div>` : '')
       // Empty groups keep just their title and a 0.
       + section(`Ideas · ${ideas.length}`) + (ideas.length ? band(ideas.map(itemRow)) : '')
       + section(`Someone’s getting it · ${getting.length}`) + (getting.length ? band(getting.map(itemRow)) : '')
       + (bought.length ? section(`Purchased · ${bought.length}`) + band(bought.map(itemRow)) : '')
       + `<a class="button wide sticky-bottom primary" href="#item/new?list=${esc(id)}">+ Add to ${esc(l.name)}</a>`;
-    return { html, bind: bindRowActions };
+    return { html, bind(root) {
+      bindRowActions(root);
+      const arch = root.querySelector('[data-archive]');
+      if (arch) arch.addEventListener('click', () => archiveWithUndo(l));
+    } };
   }
 
   // ---------- Purchase details ----------
@@ -586,12 +652,15 @@
   function itemPage(id, query) {
     const it = id ? S.item(id) : null;
     if (id && !it) return notFound('item');
-    const lists = [...S.state.lists].sort((a, b) => a.name.localeCompare(b.name));
+    const home = it ? S.list(it.list_id) : null;
+    const archived = !!home && home.archived === true;
+    // Archived lists aren't offered, except the one this item is already on.
+    const lists = S.state.lists.concat(archived ? [home] : []).sort((a, b) => a.name.localeCompare(b.name));
     if (!lists.length) {
       return { html: `${header('Add an item', { meta: 'Items live on a list. Make a list first.' })}
         <a class="button wide primary" href="#list/new">+ New list</a>` };
     }
-    const listId = it ? it.list_id : (query.list && S.list(query.list) ? query.list : lists[0].id);
+    const listId = it ? it.list_id : (lists.some((x) => x.id === query.list) ? query.list : lists[0].id);
     const l = S.list(listId);
     const me = S.state.me;
     const others = S.otherUsers();
@@ -632,7 +701,7 @@
         ${field('notes', 'Notes', it ? it.description : '', { textarea: true, rows: 3, placeholder: 'Size, color, the exact set…' })}
       </form>
       <div class="band" style="margin-top:16px">
-        <label class="r" for="buynow"><span class="r-main"><span class="r-title">On Buy now</span><span class="r-sub">Shortlist it to buy soon</span></span>
+        <label class="r" for="buynow" ${archived ? 'hidden' : ''}><span class="r-main"><span class="r-title">On Buy now</span><span class="r-sub">Shortlist it to buy soon</span></span>
           <span class="switch"><input type="checkbox" role="switch" id="buynow" ${it && it.on_buy_now === true ? 'checked' : ''}><span></span></span></label>
         <label class="r" for="purchased"><span class="r-main"><span class="r-title">Purchased</span><span class="r-sub">Stays on the list, checked off</span></span>
           <span class="switch"><input type="checkbox" role="switch" id="purchased" ${bought ? 'checked' : ''}><span></span></span></label>
@@ -1000,5 +1069,5 @@
     return { html };
   }
 
-  window.Views = { listsTab, peopleTab, personView, personForm, dateForm, listForm, listView, itemPage, boughtForm, buyTab, ideasTab };
+  window.Views = { listsTab, archivedView, peopleTab, personView, personForm, dateForm, listForm, listView, itemPage, boughtForm, buyTab, ideasTab };
 })();

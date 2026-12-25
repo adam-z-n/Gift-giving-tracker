@@ -56,6 +56,10 @@ README.md       setup and update steps, written for a non-developer
 - **People (profiles):** a name, any number of **dates** (each yearly, like a birthday, or one-time, like a graduation), likes, sizes, things they already have, and things to avoid. A profile can be shared or not.
 - **Lists:** a list is either **for a person** or **not tied to anyone** (ad hoc, like "Teacher gifts"). A list can have one date, or none. When you create a list for a person, the app offers that person's dates. Picking "a different date" also saves it to their profile.
   - **Running list:** a list for a person can instead follow **whichever of their dates is next** (`Lists.date_id = 'all'`). It shows and groups on Buy now under that next date. Its purchases stay on Buy now until the first of the person's dates after they were bought.
+- **Archived lists:** once a list's day has passed, the list page offers **Archive** (also always under Edit, with Undo). Anyone who can see a list can archive it or bring it back.
+  - Archived lists leave Lists, People, Buy now and the item page's list picker. They're found under **Archived lists** (`#archived`, linked at the bottom of the Lists tab and on a person's profile), grouped by year, with purchases kept.
+  - `Lists.archived_date` is the day the list was for, fixed when it's archived, because a yearly date moves on. Running lists use the day they were archived.
+  - `bootstrap` sends them as `archivedLists`, apart from `lists`. Price checks (Phase 5) must skip their items.
 - **Items:** a name, a description, a link, an optional target price, who added it, and the stores being watched. **No product photos for now.**
   - **Link only, not watched** is allowed: a saved link with no price tracking.
 - **Adding items:** type a name or paste a link. There's a **Paste link** button. No iOS share-sheet integration: iOS doesn't let web apps receive shares. Copy and paste only for now.
@@ -92,7 +96,7 @@ Every row has an `id` (a UUID), `created_at`, `updated_at`, and `created_by` (an
 
 - **People:** id, name, likes, sizes, has, avoid, visibility (`shared` | `private`), owner_email
 - **Dates:** id, person_id, label, date, repeats (`yearly` | `hebrew` | `once`). `hebrew` repeats on the same Jewish-calendar day (`Dates.nextOccurrence`, via `Intl` with the Hebrew calendar). The Hanukkah pick sets the first night, 24 Kislev.
-- **Lists:** id, name, person_id (blank = ad hoc), date, date_label, visibility, owner_email, archived
+- **Lists:** id, name, person_id (blank = ad hoc), date, date_label, visibility, owner_email, archived, date_id, archived_date
 - **Items:** id, list_id, name, description, url, target_price, watch (`true` | `false`), on_buy_now, status (`open` | `bought`), added_by, search_query, assignee
 - **Links:** id, item_id, url, store, position
 - **Sources:** id, item_id, store, url, product_id (the SerpApi id, so re-checks hit the same product), current_price, lowest_price, last_checked, title, first_price, kind (`shopping` | `page`), link_id, price_note
